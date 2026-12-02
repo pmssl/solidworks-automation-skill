@@ -1257,8 +1257,30 @@ def sketch_rectangle(model, cx, cy, w, h):
 
 
 def sketch_corner_rectangle(model, x1, y1, x2, y2):
-    """以对角线画矩形（单位: 米）"""
-    return model.SketchManager.CreateCornerRectangle(x1, y1, 0, x2, y2, 0)
+    """以对角线画矩形（单位: 米），必要时用四条原生直线创建轮廓。"""
+    coordinates = (x1, y1, x2, y2)
+    if not all(math.isfinite(value) for value in coordinates) or x1 == x2 or y1 == y2:
+        raise ValueError("Corner rectangle requires finite coordinates and nonzero width and height")
+    manager = model.SketchManager
+    active = _safe_com_member(manager, "ActiveSketch")
+    if active is None:
+        raise RuntimeError("Corner rectangle requires an active sketch")
+    before = len(_as_tuple(get_com_member(active, "GetSketchSegments")))
+    created = _as_tuple(manager.CreateCornerRectangle(x1, y1, 0, x2, y2, 0))
+    added = len(_as_tuple(get_com_member(active, "GetSketchSegments"))) - before
+    if len(created) == added == 4:
+        return created
+    if added or created:
+        raise RuntimeError("SolidWorks did not create a complete four-segment corner rectangle")
+
+    # The rectangle command can silently return no geometry for small profiles.
+    # Exact line creation preserves the requested endpoints for subsequent constraint solving.
+    corners = ((x1, y1), (x2, y1), (x2, y2), (x1, y2))
+    lines = tuple(sketch_line(model, *start, *end)
+                  for start, end in zip(corners, corners[1:] + corners[:1]))
+    if len(_as_tuple(get_com_member(active, "GetSketchSegments"))) != before + 4:
+        raise RuntimeError("SolidWorks did not add all four corner rectangle lines")
+    return lines
 
 
 def sketch_circle(model, cx, cy, radius):

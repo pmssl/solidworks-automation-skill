@@ -7,13 +7,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from scripts.sw_connect import get_com_member, win32com_client
+from scripts.sw_review import activate_model_for_preview
 from scripts.sw_skill_session import run_action
 
 
 def main() -> None:
     sw = win32com_client.GetActiveObject("SldWorks.Application")
     original = get_com_member(sw, "ActiveDoc")
-    original_title = get_com_member(original, "GetTitle") if original is not None else None
     with TemporaryDirectory() as cwd, get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
         def run(action, session_id=None, **params):
             pending = pool.apply_async(run_action, (action, params, session_id))
@@ -40,9 +40,11 @@ def main() -> None:
                 assert "Active Part changed" in str(exc), exc
             else:
                 raise AssertionError("Session accepted a different Part")
-            sw.CloseDoc(unrelated_title)
+            sw.QuitDoc(unrelated_title)
             unrelated_title = None
-            sw.ActivateDoc2(title, False, 0)
+            document = next(doc for doc in get_com_member(sw, "GetDocuments")
+                            if get_com_member(doc, "GetTitle") == title)
+            assert activate_model_for_preview(document)
             run("extrude", token, depth_mm=10)
             assert run("model_state", token)["solid_body_count"] == 1
             plane = run("offset_plane", expected_document_title=title,
@@ -80,11 +82,11 @@ def main() -> None:
             if token:
                 run("discard_session", token)
             if unrelated_title:
-                sw.CloseDoc(unrelated_title)
+                sw.QuitDoc(unrelated_title)
             if title:
                 sw.QuitDoc(title)
-            if original_title:
-                sw.ActivateDoc2(original_title, False, 0)
+            if original is not None:
+                assert activate_model_for_preview(original)
     print("PASS: independent Python processes reused the session, rejected a different Part and saved one native solid")
 
 

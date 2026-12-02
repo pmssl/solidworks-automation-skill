@@ -54,3 +54,7 @@ python -m unittest tests.test_native_parametric
 ```
 
 连接 SolidWorks 后，可运行 `python -m tests.skill_session_live_smoke` 验证跨进程会话、建模和保存。项目使用 [MIT 许可证](LICENSE)。
+
+运行 `python -m tests.native_part_accuracy_live_smoke output/accuracy-check` 可验证小尺寸带孔板的原生草图、驱动尺寸、检查点恢复、重建和实体几何，并分别使用当前导出设置和保留周期面的设置导出 STEP。每次运行使用一个新目录。几何和参数回读结果保存在该目录的 `geometry-evidence.json`。
+
+需要保留完整圆柱面和圆边时，对当前活动文档调用 `export_to_step(model, path, preserve_periodic_faces=True)`。导出期间会关闭周期面拆分，随后恢复原来的 SolidWorks 设置。

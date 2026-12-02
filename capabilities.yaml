@@ -104,7 +104,8 @@
         "目标 CAD 软件或对应无头转换器"
       ],
       "limitations": [
-        "专有格式仍需目标 CAD 原生打开复核"
+        "专有格式仍需目标 CAD 原生打开复核",
+        "SW2025 已验证 STEP 的 preserve_periodic_faces 选项可保留带孔板的完整圆柱面，连续导出后均恢复会话原设置"
       ],
       "allowed_modes": [
         "interactive",

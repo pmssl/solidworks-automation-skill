@@ -250,6 +250,12 @@ class PseudoPropertyModel(Model):
 
 class PartOps:
     @staticmethod
+    def sketch_corner_rectangle(model, x1, y1, x2, y2):
+        from scripts.sw_part import sketch_corner_rectangle
+
+        return sketch_corner_rectangle(model, x1, y1, x2, y2)
+
+    @staticmethod
     def start_sketch(model, plane):
         assert plane == "Front Plane"
         sketch = Sketch()
@@ -413,6 +419,32 @@ class NativeTests(unittest.TestCase):
         state = self.engine.model_state(token)
         self.assertEqual(state["solid_body_count"], 1)
         self.assertIn("Sketch1", [f["name"] for f in state["features"]])
+
+    def test_missing_native_corner_rectangle_is_created_with_exact_lines(self):
+        token = self.engine.begin("Part1", "Front Plane")["session_id"]
+        manager = self.model.SketchManager
+        self.engine.circle(token, 0, 0, 0.06256)
+        manager.CreateCornerRectangle = lambda *_: None
+        result = self.engine.corner_rectangle(token, -0.375, -0.09375, 0.375, 0.09375)
+        corners = [[-0.375, -0.09375], [0.375, -0.09375], [0.375, 0.09375], [-0.375, 0.09375]]
+        self.assertEqual([line["start_mm"] for line in result["created_segments"]], corners)
+        self.assertEqual([line["end_mm"] for line in result["created_segments"]], corners[1:] + corners[:1])
+        self.assertEqual(self.engine.geometry(token)["segment_count"], 5)
+        self.assertFalse(manager.AddToDB)
+
+    def test_partial_native_corner_rectangle_stops_without_adding_fallback_lines(self):
+        token = self.engine.begin("Part1", "Front Plane")["session_id"]
+        manager = self.model.SketchManager
+
+        def create_partial(x1, y1, z1, x2, y2, z2):
+            manager.CreateLine(x1, y1, z1, x2, y1, z2)
+            return None
+
+        manager.CreateCornerRectangle = create_partial
+        with self.assertRaisesRegex(RuntimeError, "complete four-segment"):
+            self.engine.corner_rectangle(token, 0, 0, 20, 10)
+        self.assertEqual(self.engine.geometry(token)["segment_count"], 1)
+        self.assertFalse(manager.AddToDB)
 
     def test_document_switch_is_blocked(self):
         token = self.engine.begin("Part1", "Front Plane")["session_id"]

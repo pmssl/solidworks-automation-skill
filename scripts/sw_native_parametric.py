@@ -221,9 +221,13 @@ def _point_xy_mm(point: Any) -> list[float]:
 
 def _sketch_geometry(sketch: Any) -> list[dict[str, Any]]:
     """Read actual sketch segments without relying on cached request values."""
+    return _segment_geometry(_com_get(sketch, "GetSketchSegments") or ())
+
+
+def _segment_geometry(segments: Any) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     type_names = {0: "line", 1: "arc_or_circle", 2: "ellipse", 3: "spline"}
-    for index, segment in enumerate(_com_get(sketch, "GetSketchSegments") or ()):
+    for index, segment in enumerate(segments):
         try:
             type_code = int(_com_get(segment, "GetType"))
         except Exception:
@@ -471,15 +475,11 @@ class NativeParametric:
         x1, y1, x2, y2 = (_coord_mm(value) for value in (x1_mm, y1_mm, x2_mm, y2_mm))
         if abs(x2 - x1) < 1e-9 or abs(y2 - y1) < 1e-9:
             raise ValueError("Corner rectangle requires nonzero width and height")
-        before = len(_sketch_geometry(sketch))
         with _exact_sketch_creation(model.SketchManager):
-            created = model.SketchManager.CreateCornerRectangle(x1, y1, 0.0, x2, y2, 0.0)
-        if not created:
-            raise RuntimeError("CreateCornerRectangle returned no segments")
-        geometry = _sketch_geometry(sketch)
+            created = self.part_ops().sketch_corner_rectangle(model, x1, y1, x2, y2)
         return {"status": "ok", "sketch": self.session.sketch_name,
                 "entity": "corner_rectangle", "corner1_mm": [x1_mm, y1_mm],
-                "corner2_mm": [x2_mm, y2_mm], "created_segments": geometry[before:],
+                "corner2_mm": [x2_mm, y2_mm], "created_segments": _segment_geometry(created),
                 "constraint": _sketch_status(sketch)}
 
     def circle(self, token: str, center_x_mm: float, center_y_mm: float,

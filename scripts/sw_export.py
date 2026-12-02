@@ -7,14 +7,15 @@ from pathlib import Path
 
 try:
     from .sw_preflight import import_com_dependencies
-    from .sw_connect import create_empty_dispatch_variant, get_com_member, open_document
+    from .sw_connect import _LaunchGuard, create_empty_dispatch_variant, get_com_member, open_document
 except ImportError:
     from sw_preflight import import_com_dependencies
-    from sw_connect import create_empty_dispatch_variant, get_com_member, open_document
+    from sw_connect import _LaunchGuard, create_empty_dispatch_variant, get_com_member, open_document
 
 pythoncom, _win32com, VARIANT = import_com_dependencies()
 
 SUPPORTED_BATCH_FORMATS = {".step", ".stp", ".stl", ".igs", ".iges", ".x_t", ".pdf", ".dxf", ".dwg"}
+SW_STEP_EXPORT_SPLIT_PERIODIC = 396  # swUserPreferenceToggle_e.swStepExportSplitPeriodic
 
 
 def _ensure_parent_dir(file_path):
@@ -24,9 +25,31 @@ def _ensure_parent_dir(file_path):
         os.makedirs(parent, exist_ok=True)
 
 
-def export_to_step(model, output_path):
-    """导出为 STEP 格式"""
-    return _export_generic(model, output_path)
+def export_to_step(model, output_path, *, preserve_periodic_faces=False):
+    """导出 STEP，可为当前活动文档临时关闭周期面拆分。"""
+    with _LaunchGuard("SolidWorksAutomation.Skill.StepExport"):
+        if not preserve_periodic_faces:
+            return _export_generic(model, output_path)
+        sw = _win32com.GetActiveObject("SldWorks.Application")
+        active = get_com_member(sw, "ActiveDoc")
+        if active is None or any(
+            get_com_member(active, member) != get_com_member(model, member)
+            for member in ("GetTitle", "GetPathName")
+        ):
+            raise RuntimeError("Preserving STEP periodic faces requires the source document to be active")
+        option = SW_STEP_EXPORT_SPLIT_PERIODIC
+        previous = bool(sw.GetUserPreferenceToggle(option))
+        if not previous:
+            return _export_generic(model, output_path)
+        try:
+            sw.SetUserPreferenceToggle(option, False)
+            if sw.GetUserPreferenceToggle(option):
+                raise RuntimeError("SolidWorks did not disable splitting STEP periodic faces")
+            return _export_generic(model, output_path)
+        finally:
+            sw.SetUserPreferenceToggle(option, previous)
+            if bool(sw.GetUserPreferenceToggle(option)) != previous:
+                raise RuntimeError("SolidWorks did not restore the original STEP split preference")
 
 
 def export_to_stl(model, output_path, quality="fine"):

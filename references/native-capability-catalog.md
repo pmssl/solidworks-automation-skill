@@ -69,7 +69,7 @@
 | `sketch_point` | 原生二维草图点；已通过 `swRefPointSketchPoint` 真机回读验证 |
 | `sketch_line` | 直线 |
 | `sketch_rectangle` | 中心矩形 |
-| `sketch_corner_rectangle` | 角点矩形 |
+| `sketch_corner_rectangle` | 角点矩形。原生命令未新增线段时以四条原生直线建立轮廓，调用方应添加尺寸和约束并回读角点。SW2025 已验证 0.75 × 0.1875 mm 带中心圆孔的轮廓、拉伸和保存重开。 |
 | `sketch_circle` | 圆 |
 | `sketch_arc` | 圆弧 |
 | `sketch_polygon` | 多边形 |

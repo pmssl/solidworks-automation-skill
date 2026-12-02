@@ -1,5 +1,8 @@
 """批量导出产物证据与文档所有权测试。"""
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from scripts import sw_export
 
@@ -22,6 +25,30 @@ class FakeSolidWorks:
 
     def CloseDoc(self, title):
         self.closed.append(title)
+
+
+@pytest.mark.parametrize("export_fails", [False, True])
+def test_step_preserves_periodic_faces_and_restores_preference(monkeypatch, export_fails):
+    model = SimpleNamespace(GetTitle="part.SLDPRT", GetPathName=r"C:\parts\part.SLDPRT")
+    flags = {396: True}
+    sw = SimpleNamespace(ActiveDoc=model, GetUserPreferenceToggle=flags.__getitem__,
+                         SetUserPreferenceToggle=flags.__setitem__)
+    monkeypatch.setattr(sw_export._win32com, "GetActiveObject", lambda _prog_id: sw)
+
+    def export(source, path):
+        assert source is model and path == "part.step"
+        assert flags[396] is False
+        if export_fails:
+            raise RuntimeError("export failed")
+        return True
+
+    monkeypatch.setattr(sw_export, "_export_generic", export)
+    if export_fails:
+        with pytest.raises(RuntimeError, match="export failed"):
+            sw_export.export_to_step(model, "part.step", preserve_periodic_faces=True)
+    else:
+        assert sw_export.export_to_step(model, "part.step", preserve_periodic_faces=True)
+    assert flags[396] is True
 
 
 def test_batch_export_records_real_outputs_and_preserves_open_document(tmp_path, monkeypatch):
