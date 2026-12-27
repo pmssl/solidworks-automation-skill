@@ -582,7 +582,7 @@ def set_standard_view(model, view_name="isometric"):
     zoom_to_fit(model)
 
 
-def save_preview(model, output_path, view_name="isometric", width=1600, height=1000):
+def save_preview(model, output_path, view_name="isometric", width=1600, height=1000, *, active_host=None):
     """
     导出当前模型预览图。
 
@@ -600,7 +600,13 @@ def save_preview(model, output_path, view_name="isometric", width=1600, height=1
     if output_path.suffix.lower() != ".bmp":
         output_path = output_path.with_suffix(".bmp")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    activate_model_for_preview(model)
+    if active_host is None:
+        activate_model_for_preview(model)
+    else:
+        active = get_com_member(active_host, "ActiveDoc")
+        if active is None or any(get_com_member(active, key) != get_com_member(model, key)
+                                 for key in ("GetTitle", "GetPathName")):
+            raise RuntimeError("Preview requires the expected active document on the selected host")
     clear_selection_for_preview(model)
     set_standard_view(model, view_name)
     clear_selection_for_preview(model)
@@ -610,7 +616,7 @@ def save_preview(model, output_path, view_name="isometric", width=1600, height=1
     return str(output_path)
 
 
-def save_review_previews(model, output_dir, basename="review", views=None):
+def save_review_previews(model, output_dir, basename="review", views=None, *, active_host=None):
     """
     导出多视角预览图。
 
@@ -626,7 +632,7 @@ def save_review_previews(model, output_dir, basename="review", views=None):
     views = views or ("isometric", "front", "top", "right")
     output_dir = _expand_path(output_dir)
     return [
-        save_preview(model, output_dir / f"{basename}_{view}.bmp", view)
+        save_preview(model, output_dir / f"{basename}_{view}.bmp", view, active_host=active_host)
         for view in views
     ]
 
@@ -857,7 +863,7 @@ def collect_geometry_measurements(model):
     return measurements
 
 
-def build_review_report(model, output_dir, basename="review", views=None, expected_outputs=None):
+def build_review_report(model, output_dir, basename="review", views=None, expected_outputs=None, *, active_host=None):
     """
     生成结构化审查报告数据。
 
@@ -878,7 +884,7 @@ def build_review_report(model, output_dir, basename="review", views=None, expect
     zoom_to_fit(model)
 
     views = views or ("isometric", "front", "top", "right")
-    preview_paths = save_review_previews(model, output_dir, basename=basename, views=views)
+    preview_paths = save_review_previews(model, output_dir, basename=basename, views=views, active_host=active_host)
     previews = [inspect_bmp_preview(path) for path in preview_paths]
     expected = [_file_info(path) for path in (expected_outputs or [])]
     summary = collect_model_summary(model)
@@ -1112,7 +1118,7 @@ def write_markdown_summary(report, output_path):
     return str(output_path)
 
 
-def run_review(model, output_dir, basename="review", views=None, expected_outputs=None):
+def run_review(model, output_dir, basename="review", views=None, expected_outputs=None, *, active_host=None):
     """
     一站式运行自审查并写入 `review_report.json`。
 
@@ -1125,6 +1131,7 @@ def run_review(model, output_dir, basename="review", views=None, expected_output
         output_dir=output_dir,
         basename=basename,
         views=views,
+        active_host=active_host,
         expected_outputs=expected_outputs,
     )
     report_path = write_review_report(report, output_dir / f"{basename}_review_report.json")

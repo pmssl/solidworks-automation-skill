@@ -7,6 +7,7 @@ table and the corresponding Set APIs do not round-trip reliably in SW2025 COM.
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -697,8 +698,8 @@ def update_dimension_mm(
     """
     if not dimension_name.strip():
         raise ValueError("dimension_name 不能为空")
-    if value_mm <= 0:
-        raise ValueError("value_mm 必须大于 0")
+    if not math.isfinite(value_mm) or value_mm <= 0:
+        raise ValueError("value_mm 必须是大于 0 的有限数")
     if configuration_mode not in SET_VALUE_MODES:
         raise ValueError(f"不支持的配置范围: {configuration_mode}")
 
@@ -706,6 +707,8 @@ def update_dimension_mm(
     if dimension is None:
         raise LookupError(f"找不到尺寸: {dimension_name}")
 
+    if int(get_com_member(dimension, "DrivenState")) != 2:
+        raise ValueError(f"尺寸不是驱动尺寸: {dimension_name}")
     requested_names = [str(name).strip() for name in (configuration_names or []) if str(name).strip()]
     if configuration_mode == "specific" and not requested_names:
         raise ValueError("specific 模式必须提供 configuration_names")
@@ -743,8 +746,13 @@ def update_dimension_mm(
         if evidence_names
         else {"current": _dimension_value_mm(dimension)}
     )
-    save_success = bool(save_document(model)) if save and status_code == 0 and rebuild_success else not save
-    success = status_code == 0 and rebuild_success and save_success
+    readback_matches = bool(after) and all(
+        math.isclose(actual, value_mm, abs_tol=1e-6, rel_tol=1e-8)
+        for actual in after.values()
+    )
+    applied = status_code == 0 and rebuild_success and readback_matches
+    save_success = bool(save_document(model)) if save and applied else not save
+    success = applied and save_success
     return {
         "success": success,
         "dimension": dimension_name,
@@ -753,6 +761,7 @@ def update_dimension_mm(
         "requested_mm": float(value_mm),
         "before_mm": before,
         "after_mm": after,
+        "readback_matches": readback_matches,
         "set_status": status_code,
         "set_status_label": SET_VALUE_STATUS.get(status_code, f"unknown_{status_code}"),
         "rebuild_success": rebuild_success,
@@ -1456,24 +1465,27 @@ def inspect_design_table(model) -> dict[str, Any]:
         pass
     if extension_has_table is False:
         return absent
+    extent_members = {
+        "total_rows": "GetTotalRowCount",
+        "total_columns": "GetTotalColumnCount",
+        "visible_rows": "GetVisibleRowCount",
+        "visible_columns": "GetVisibleColumnCount",
+        "start_row": "GetStartRowNumber",
+        "start_column": "GetStartColumnNumber",
+    }
     table = get_com_member(model, "GetDesignTable")
     if table is None:
+        if not extension_has_table:
+            return absent
+        return {**absent, "exists": True, **dict.fromkeys(extent_members)}
+    extents = {key: int(get_com_member(table, member))
+               for key, member in extent_members.items()}
+    if extension_has_table is None and min(extents.values()) < 0:
         return absent
-    result = {
+    # Existing tables can have no worksheet loaded until Excel opens them.
+    return {
         "exists": True,
         "title": str(get_com_member(table, "GetTitle") or ""),
         "active": bool(get_com_member(table, "IsActive")),
-        "total_rows": int(get_com_member(table, "GetTotalRowCount")),
-        "total_columns": int(get_com_member(table, "GetTotalColumnCount")),
-        "visible_rows": int(get_com_member(table, "GetVisibleRowCount")),
-        "visible_columns": int(get_com_member(table, "GetVisibleColumnCount")),
-        "start_row": int(get_com_member(table, "GetStartRowNumber")),
-        "start_column": int(get_com_member(table, "GetStartColumnNumber")),
+        **{key: value if value >= 0 else None for key, value in extents.items()},
     }
-    if min(
-        result["total_rows"], result["total_columns"],
-        result["visible_rows"], result["visible_columns"],
-        result["start_row"], result["start_column"],
-    ) < 0:
-        return absent
-    return result

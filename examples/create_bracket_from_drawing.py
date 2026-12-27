@@ -3,19 +3,19 @@
 import argparse
 import json
 import math
-import shutil
 import sys
 from pathlib import Path
-from tempfile import mkdtemp
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-import sw_part as part
-from sw_connect import get_com_member as read, mm, create_empty_dispatch_variant
-from sw_native_parametric import _exact_sketch_creation, _no_dimension_popup, _sketch_geometry, _sketch_status
-from sw_review import collect_geometry_measurements, run_review, set_standard_view
-from sw_session import SolidWorksSession
+from scripts import sw_part as part
+from scripts.sw_connect import get_com_member as read, mm, create_empty_dispatch_variant
+from scripts.sw_native_parametric import _exact_sketch_creation, _no_dimension_popup, _sketch_geometry, _sketch_status
+from scripts.sw_review import collect_geometry_measurements, run_review, set_standard_view
+from scripts.sw_part_progress import Step, run_build
+from scripts.sw_skill_session import write_state
 
 OUTPUT = ROOT / "output"
 TARGET = OUTPUT / "bracket_from_drawing.SLDPRT"
@@ -154,13 +154,13 @@ def dimension_evidence(feature):
     display = read(feature, "GetFirstDisplayDimension")
     while display is not None:
         dim = display.GetDimension2(0)
-        if int(dim.DrivenState) == 2:
+        if int(dim.DrivenState) == 2 and str(dim.FullName).split('@')[1] == str(feature.Name):
             result[str(dim.Name)] = round(float(dim.SystemValue) * 1000, 6)
         display = read(feature, "GetNextDisplayDimension", display)
     return result
 
 
-def build_sketch(sw, model, plane, name, draw, sketches):
+def build_sketch(sw, model, plane, name, draw):
     part.start_sketch(model, plane)
     active = model.SketchManager.ActiveSketch
     before = _sketch_geometry(active)
@@ -181,20 +181,8 @@ def build_sketch(sw, model, plane, name, draw, sketches):
     final = _sketch_geometry(active)
     if not status["fully_defined"] or not same_geometry(initial, final):
         raise RuntimeError(f"{name}: {status} geometry {initial} -> {final}")
-    transform = read(read(active, "ModelToSketchTransform"), "ArrayData")
-    normal = tuple(transform[i] for i in (2, 5, 8))
-    offset = -1000.0 * transform[11]
     ref = part.end_sketch(model)
-    if ref.feature is None:
-        ref.feature = part._feature_object(model, ref.name)
-    ref.feature.Name = name
-    dims = dimension_evidence(ref.feature)
-    if not dims:
-        raise RuntimeError(f"{name}: no driving dimensions")
-    sketches.append({"name": name, **status, "driving_mm": dims, "geometry_mm": final,
-                     "normal_xyz": normal, "offset_mm": offset})
-    print(name, dims, normal, offset, flush=True)
-    return ref, normal, offset
+    return ref.feature if ref.feature is not None else part._feature_object(model, ref.name)
 
 
 def reverse_in_direction(normal, vector):
@@ -204,120 +192,173 @@ def reverse_in_direction(normal, vector):
     return alignment > 0
 
 
-def verify_feature(model, feature, name, volume_change, rows):
-    if feature is None:
-        raise RuntimeError(f"SolidWorks did not create {name}")
-    feature.Name = name
-    rebuilt = bool(model.ForceRebuild3(False))
-    error = int(read(feature, "GetErrorCode"))
-    bodies = tuple(read(model, "GetBodies2", 0, False) or ())
-    if error or not rebuilt or len(bodies) != 1:
-        raise RuntimeError(f"{name}: rebuild={rebuilt}, error={error}, bodies={len(bodies)}")
-    volume = float(read(bodies[0], "GetMassProperties", 1.0)[3]) * 1e9
-    previous = rows[-1]["volume_mm3"] if rows else 0
-    if abs(volume - previous - volume_change) > .03:
-        raise RuntimeError(f"{name}: volume change {volume-previous} vs {volume_change}")
-    row = {"name": str(feature.Name), "type": read(feature, "GetTypeName2"),
-           "error": error, "rebuild": rebuilt, "solids": len(bodies),
-           "volume_mm3": volume, "driving_mm": dimension_evidence(feature)}
-    rows.append(row)
-    print(row, flush=True)
+def _check_dimensions(feature, expected):
+    dims = dimension_evidence(feature)
+    for name, value in expected.items():
+        if name not in dims or not math.isclose(dims[name], value, abs_tol=.001):
+            raise RuntimeError(f"{feature.Name}: expected {name}={value} mm, got {dims}")
+    return dims
 
 
-def build_stages(session, model, sketches, features):
-    def profile(plane, name, draw):
-        return build_sketch(session.sw, model, plane, name, draw, sketches)
+def _sketch_plane(feature):
+    sketch = read(feature, "GetSpecificFeature2")
+    transform = read(read(sketch, "ModelToSketchTransform"), "ArrayData")
+    return [round(transform[i], 8) for i in (2, 5, 8)], round(-1000 * transform[11], 6)
 
-    def base_plate():
-        base, n, _ = profile("Top Plane", "Base outline", base_profile)
-        verify_feature(model, part.extrude_boss(model, base, mm(10),
-                       direction=not reverse_in_direction(n, (0, 1, 0))),
-                       "Base 10 mm", 82*38*10, features)
 
-    def front_corners():
-        edges = [edge for x in (-41, 41) for edge in part.find_solid_edges(
-            model, length=mm(10), direction=(0, 1, 0), midpoint=(mm(x), mm(5), 0))]
-        if len(edges) != 2:
-            raise RuntimeError("Expected two front base corner edges")
-        verify_feature(model, part.fillet(model, mm(14), edges), "Front corners R14",
-                       -2 * 10 * 14**2 * (1-math.pi/4), features)
+def _profile_check(dims, lines, circles, normal, offset, plane):
+    """Compare native segments with the drawing, including location and plane."""
+    def inspect(model, feature):
+        sketch = read(feature, "GetSpecificFeature2")
+        status = _sketch_status(sketch)
+        rows = _sketch_geometry(sketch)
+        actual, distance = _sketch_plane(feature)
+        parents = [str(f.Name) for f in read(feature, "GetParents") or ()]
+        if (not status["fully_defined"] or math.dist(actual, normal) > .00001
+                or abs(distance-offset) > .001 or plane not in parents
+                or len(rows) != len(lines) + len(circles)
+                or any(r["construction"] for r in rows)):
+            raise RuntimeError(f"{feature.Name}: unexpected sketch {status}, {actual}, {distance}, {parents}")
+        unused = list(rows)
+        for start, end in lines:
+            match = next((r for r in unused if r["type"] == "line" and any(
+                math.dist(a, r["start_mm"]) < .005 and math.dist(b, r["end_mm"]) < .005
+                for a, b in ((start, end), (end, start)))), None)
+            if not match:
+                raise RuntimeError(f"{feature.Name}: missing line {start} -> {end}")
+            unused.remove(match)
+        for center, radius in circles:
+            match = next((r for r in unused if r["type"] == "arc_or_circle"
+                          and math.dist(r["center_mm"], center) < .005
+                          and abs(r["radius_mm"] - radius) < .001), None)
+            if not match or (not lines and match["start_mm"] != match["end_mm"]):
+                raise RuntimeError(f"{feature.Name}: missing circular profile {center} R{radius}")
+            if lines and (math.dist(match["start_mm"], lines[0][1]) > .005 or
+                          math.dist(match["end_mm"], lines[1][0]) > .005):
+                raise RuntimeError("Crown endpoints do not match the tangent sides")
+            unused.remove(match)
+        return {**status, "geometry_mm": rows, "normal_xyz": actual, "offset_mm": distance,
+                "driving_mm": _check_dimensions(feature, dims)}
+    return inspect
 
-    plane_specs = (
-        ("Base top Y10", "Top Plane", 10, False, (1, 10)),
-        ("Upright front Z-28", "Front Plane", 28, True, (2, -28)),
-        ("Upright rear Z-38", "Front Plane", 38, True, (2, -38)),
-    )
-    top, front, rear = (spec[0] for spec in plane_specs)
 
-    def reference_planes():
-        for label, ref, distance, reverse, expected in plane_specs:
-            plane = part.offset_plane(model, ref, mm(distance), reverse)
-            if plane is None:
-                raise RuntimeError(f"Missing plane {label}")
-            plane.Name = label
-            origin_xyz = part.reference_plane_geometry(read(plane, "GetSpecificFeature2"))["origin"]
-            index, coord = expected
-            if int(read(plane, "GetErrorCode")) or not model.ForceRebuild3(False) or abs(origin_xyz[index]*1000-coord) > .001:
-                raise RuntimeError(f"Invalid plane {label}: {origin_xyz}")
-            model.ClearSelection2(True)
-            if plane.Select2(False, 0):
-                model.BlankRefGeom()
+def _plane_step(name, ref, offset, axis, volume):
+    def create(sw, model):
+        plane = part.offset_plane(model, ref, mm(abs(offset)), offset < 0)
+        if plane is not None and plane.Select2(False, 0):
+            model.BlankRefGeom()
         model.ClearSelection2(True)
+        return plane
 
-    def mounting_cut(diameter, depth, label):
+    def inspect(model, feature):
+        info = part.reference_plane_geometry(read(feature, "GetSpecificFeature2"))
+        if abs(info["origin"][axis]*1000-offset) > .001 or abs(info["normal"][axis]) < .99999:
+            raise RuntimeError(f"Wrong reference plane: {info}")
+        return {"offset_mm": offset, "driving_mm": _check_dimensions(feature, {"D1": abs(offset)})}
+    return Step(name, "RefPlane", create, inspect, volume)
+
+
+def _corners(sw, model):
+    edges = [edge for x in (-41, 41) for edge in part.find_solid_edges(
+        model, length=mm(10), direction=(0, 1, 0), midpoint=(mm(x), mm(5), 0))]
+    if len(edges) != 2:
+        raise RuntimeError("Expected two front base corner edges")
+    return part.fillet(model, mm(14), edges)
+
+
+def build_stages():
+    steps = []
+    volume = 0.0
+    top, front, rear = "Base top Y10", "Upright front Z-28", "Upright rear Z-38"
+    up, forward, right = (0, 1, 0), (0, 0, 1), (1, 0, 0)
+
+    def profile(plane, name, draw, dims, lines, circles, normal, offset):
+        def inspect(model, feature):
+            parent = str(part._feature_object(model, plane).Name)
+            return _profile_check(dims, lines, circles, normal, offset, parent)(model, feature)
+
+        steps.append(Step(name, "ProfileFeature",
+                          lambda sw, model: build_sketch(sw, model, plane, name, draw),
+                          inspect, volume))
+
+    def solid(name, amount, depth, direction, *, cut=False, midplane=False, kind="ICE"):
+        nonlocal volume
+        parent = steps[-1].name
+        volume += amount
+
+        def create(sw, model):
+            if kind == "Fillet":
+                return _corners(sw, model)
+            normal, _ = _sketch_plane(part._feature_object(model, parent))
+            reverse = reverse_in_direction(normal, direction)
+            if midplane:
+                return part.extrude_boss_midplane(model, parent, mm(depth))
+            if cut:
+                return part.extrude_cut(model, parent, mm(depth), reverse_direction=reverse)
+            return part.extrude_boss(model, parent, mm(depth), direction=not reverse)
+
+        def inspect(model, feature):
+            if parent not in [str(p.Name) for p in read(feature, "GetParents") or ()]:
+                raise RuntimeError(f"{name} does not reference {parent}")
+            return {"driving_mm": _check_dimensions(feature, {"D1": depth} if depth else {}),
+                    "error": 0, "rebuild": True}
+
+        steps.append(Step(name, kind, create, inspect, volume))
+
+    corners = [(-41, 0), (41, 0), (41, 38), (-41, 38)]
+    profile("Top Plane", "Base outline", base_profile, {"BaseWidth": 82, "BaseDepth": 38},
+            list(zip(corners, corners[1:]+corners[:1])), [], up, 0)
+    solid("Base 10 mm", 82*38*10, 10, up, kind="Extrusion")
+    solid("Front corners R14", -2*10*14**2*(1-math.pi/4), 14, None, kind="Fillet")
+    steps.extend([_plane_step(top, "Top Plane", 10, 1, volume),
+                  _plane_step(front, "Front Plane", -28, 2, volume),
+                  _plane_step(rear, "Front Plane", -38, 2, volume)])
+    for label, diameter, depth in (("Mounting holes 2 x D10", 10, 0),
+                                   ("Counterbores 2 x D20 x 2", 20, 2)):
         centers = [(-27, 14), (27, 14)]
-        hole, normal, _ = profile(top, label + " layout",
-                                  circular_profile(centers, diameter, (-38, 10, -18)))
-        reverse = reverse_in_direction(normal, (0, -1, 0))
-        cut = part.extrude_cut(model, hole, mm(depth), reverse_direction=reverse)
-        area = math.pi * (diameter / 2)**2
-        change = -2 * (area if not depth else area - math.pi*5**2) * (depth or 10)
-        verify_feature(model, cut, label, change, features)
+        profile(top, label+" layout", circular_profile(centers, diameter, (-38, 10, -18)),
+                {"Diameter": diameter, "HolePitch": 54}, [],
+                [(c, diameter/2) for c in centers], up, 10)
+        area = math.pi * ((diameter/2)**2 - (25 if depth else 0))
+        solid(label, -2*area*(depth or 10), depth, (0, -1, 0), cut=True)
 
-    def upright_plate():
-        upright, n, _ = profile(front, "Tangent upright outline", upright_profile)
-        crown = next(row for row in sketches[-1]["geometry_mm"] if "radius_mm" in row)
-        tx, ty = crown["start_mm"]
-        half_width = abs(tx)
-        h = ty - 58
-        segment_area = 19**2 * math.acos(h/19) - h*half_width
-        area = (41 + half_width)*(ty-10) + segment_area
-        verify_feature(model, part.extrude_boss(model, upright, mm(10),
-                       direction=not reverse_in_direction(n, (0, 0, -1))),
-                       "Upright 10 mm", area*10, features)
+    # The tangent points satisfy 41*x - 48*(y-58) = 19² and lie on R19.
+    length2 = 41**2 + 48**2
+    x = (41*19**2 + 48*19*math.sqrt(length2-19**2))/length2
+    h = (41*x - 19**2)/48
+    sides = [((-41, 10), (-x, 58+h)), ((x, 58+h), (41, 10)), ((41, 10), (-41, 10))]
+    profile(front, "Tangent upright outline", upright_profile, {"UprightWidth": 82, "CrownRadius": 19},
+            sides, [((0, 58), 19)], forward, -28)
+    area = (41+x)*(48+h) + 19**2*math.acos(h/19) - h*x
+    solid("Upright 10 mm", area*10, 10, (0, 0, -1))
 
-    def rear_boss():
-        boss, n, _ = profile(rear, "Rear boss profile",
-                             circular_profile([(0, 58)], 38, (28, 70, -38)))
-        verify_feature(model, part.extrude_boss(model, boss, mm(2),
-                       direction=not reverse_in_direction(n, (0, 0, -1))),
-                       "Rear circular boss 2 mm", 2*math.pi*19**2, features)
+    profile(rear, "Rear boss profile", circular_profile([(0, 58)], 38, (28, 70, -38)),
+            {"Diameter": 38}, [], [((0, 58), 19)], forward, -38)
+    solid("Rear circular boss 2 mm", 2*math.pi*19**2, 2, (0, 0, -1))
+    profile(front, "Upright bore layout", circular_profile([(0, 58)], 22, (22, 67, -28)),
+            {"Diameter": 22}, [], [((0, 58), 11)], forward, -28)
+    solid("Upright through hole D22", -12*math.pi*11**2, 0, (0, 0, -1), cut=True)
+    triangle = [(0, 10), (28, 10), (28, 40)]
+    profile("Right Plane", "Triangle rib outline", rib_profile, {"RibRun": 28, "RibHeight": 30},
+            list(zip(triangle, triangle[1:]+triangle[:1])), [], right, 0)
+    solid("Center rib 10 mm", .5*28*30*10, 10, right, midplane=True)
+    return steps
 
-    def upright_bore():
-        bore, n, _ = profile(front, "Upright bore layout",
-                             circular_profile([(0, 58)], 22, (22, 67, -28)))
-        verify_feature(model, part.extrude_cut_through_all(model, bore,
-                       reverse_direction=reverse_in_direction(n, (0, 0, -1))),
-                       "Upright through hole D22", -12*math.pi*11**2, features)
 
-    def center_rib():
-        rib, _, _ = profile("Right Plane", "Triangle rib outline", rib_profile)
-        verify_feature(model, part.extrude_boss_midplane(model, rib, mm(10)),
-                       "Center rib 10 mm", .5*28*30*10, features)
+def _import_legacy(old, steps):
+    names = ["base", "round-corners", "reference-planes", "mounting-holes", "counterbores",
+             "upright", "rear-boss", "upright-bore", "center-rib"]
+    n = len(old["completed"])
+    if not n or old["completed"] != names[:n]:
+        raise RuntimeError("Invalid legacy stage sequence")
+    count = (2, 3, 6, 8, 10, 12, 14, 16, 18)[n-1]
+    for key, kinds in (("features", {"Extrusion", "ICE", "Fillet"}), ("sketches", {"ProfileFeature"})):
+        if [row["name"] for row in old[key]] != [s.name for s in steps[:count] if s.kind in kinds]:
+            raise RuntimeError(f"Invalid legacy {key}")
+    return count
 
-    return {
-        "base": base_plate,
-        "round-corners": front_corners,
-        "reference-planes": reference_planes,
-        "mounting-holes": lambda: mounting_cut(10, 0, "Mounting holes 2 x D10"),
-        "counterbores": lambda: mounting_cut(20, 2, "Counterbores 2 x D20 x 2"),
-        "upright": upright_plate,
-        "rear-boss": rear_boss,
-        "upright-bore": upright_bore,
-        "center-rib": center_rib,
-    }
 
-def finish_model(session, model, target, sketches, features):
+def finish_model(sw, model, target, completed):
     measures = collect_geometry_measurements(model)
     if measures["errors"]:
         raise RuntimeError(measures["errors"])
@@ -325,142 +366,43 @@ def finish_model(session, model, target, sketches, features):
     expected += [(20, (x, 0, -14), 1, 2) for x in (-27, 27)]
     expected += [(22, (0, 58, 0), 2, 12)]
     for diameter, center, axis, length in expected:
-        assert any(abs(h["diameter_mm"]-diameter) < .001
+        if not any(abs(h["diameter_mm"]-diameter) < .001
                    and abs(h["axial_length_mm"]-length) < .001
                    and abs(h["axis"][axis]) > .999
                    and all(abs(h["position_mm"][i]-center[i]) < .001
                            for i in range(3) if i != axis)
-                   for h in measures["holes"]), measures
-    body = read(model, "GetBodies2", 0, False)[0]
-    box_mm = [round(x*1000, 6) for x in read(body, "GetBodyBox")]
-    assert all(abs(a-b) < .01 for a,b in zip(box_mm, [-41, 0, -40, 41, 77, 0])), box_mm
-    assert all(int(read(part._feature_object(model, row["name"]), "GetErrorCode")) == 0
-               for row in features + sketches)
-
-    set_standard_view(model, "isometric")
-    model.ViewZoomtofit2()
-    if target.exists():
-        raise RuntimeError(f"Output already exists: {target}")
-    basename = target.stem
-    _, report_path = run_review(
-        model, str(target.parent / f"{basename}_review"), basename=basename,
+                   for h in measures["holes"]):
+            raise RuntimeError(f"Missing hole D{diameter} {center} x {length}")
+    box = completed[-1]["box_mm"]
+    if math.dist(box, [-41, 0, -40, 41, 77, 0]) > .01:
+        raise RuntimeError(f"Wrong bounding box: {box}")
+    report, path = run_review(
+        model, str(target.parent / f"{target.stem}_review"), basename=target.stem,
         views=("isometric", "front", "top", "right"),
-        expected_outputs=[read(model, "GetPathName")])
+        expected_outputs=[read(model, "GetPathName")], active_host=sw)
+    if not all(report["checks"].values()):
+        raise RuntimeError(f"Review failed: {report['checks']}")
     set_standard_view(model, "isometric")
     model.ViewZoomtofit2()
-    save_part(session, model, target)
-    evidence = {"part": str(target), "box_xyz_mm": box_mm, "sketches": sketches,
-                "features": features, "measurements": measures, "review": str(report_path),
+    evidence = {"part": str(target), "box_xyz_mm": box,
+                "sketches": [r for r in completed if r["type"] == "ProfileFeature"],
+                "planes": [r for r in completed if r["type"] == "RefPlane"],
+                "features": [r for r in completed if r["type"] in ("Extrusion", "ICE", "Fillet")],
+                "measurements": measures, "review": str(path),
                 "assumption": "Rear 2 mm boss is a full diameter 38 circle concentric with D22."}
-    path = target.parent / f"{basename}_evidence.json"
-    path.write_text(json.dumps(evidence, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps({"part": str(target), "evidence": str(path), "box_xyz_mm": box_mm}))
-
-
-def save_part(session, model, path):
-    current = Path(read(model, "GetPathName"))
-    if not session.save(model, None if current == path else str(path)):
-        raise RuntimeError(f"Native save failed: {path}")
-    saved_path = Path(read(model, "GetPathName"))
-    if saved_path != path:
-        raise RuntimeError(f"SolidWorks saved the document at {saved_path}, expected {path}")
-    if not path.is_file() or not path.stat().st_size:
-        raise RuntimeError(f"Native save did not produce a nonempty file: {path}")
-
-
-def validate_checkpoint(model, sketches, features):
-    if not model.ForceRebuild3(False):
-        raise RuntimeError("Checkpoint rebuild failed")
-    for row in features + sketches:
-        feature = part._feature_object(model, row["name"])
-        if int(read(feature, "GetErrorCode")):
-            raise RuntimeError(f"Checkpoint feature has errors: {row['name']}")
-        if "geometry_mm" in row:
-            native_sketch = read(feature, "GetSpecificFeature2")
-            if (not _sketch_status(native_sketch)["fully_defined"]
-                    or not same_geometry(row["geometry_mm"], _sketch_geometry(native_sketch))):
-                raise RuntimeError(f"Checkpoint sketch changed: {row['name']}")
-    bodies = read(model, "GetBodies2", 0, False) or ()
-    if len(bodies) != 1:
-        raise RuntimeError(f"Checkpoint contains {len(bodies)} solid bodies")
-    volume = float(read(bodies[0], "GetMassProperties", 1.0)[3]) * 1e9
-    if not math.isclose(volume, features[-1]["volume_mm3"], abs_tol=.03):
-        raise RuntimeError("Checkpoint solid volume does not match the saved stage")
+    write_state(target.with_name(target.stem + "_evidence.json"), evidence)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, help="Path of the finished SLDPRT")
-    parser.add_argument("--resume", type=Path, help="Checkpoint JSON path printed by a previous run")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--resume", type=Path, help="progress.json or a legacy v1 checkpoint JSON")
+    parser.add_argument("--pid", type=int, help="Attach only to this running SolidWorks process")
     args = parser.parse_args(argv)
-
-    latest = args.resume.resolve() if args.resume else None
-    state = json.loads(latest.read_text(encoding="utf-8")) if latest else {}
-    if latest and state["version"] != 1:
-        raise RuntimeError(f"Unsupported checkpoint version: {latest}")
-    target = (args.output or Path(state.get("target", TARGET))).resolve()
-    if target.suffix.lower() != ".sldprt":
-        parser.error("--output must have the .SLDPRT extension")
-    if target.exists():
-        raise RuntimeError(f"Output already exists: {target}. Choose a new --output path.")
-
-    checkpoint_root = target.parent / f"{target.stem}_checkpoints"
-    checkpoint_root.mkdir(parents=True, exist_ok=True)
-    run_dir = Path(mkdtemp(prefix="run-", dir=checkpoint_root))
-    working_part = run_dir / f"{run_dir.name}-working.SLDPRT"
-    session = SolidWorksSession(version=2025, visible=True)
-    model = None
-    current_stage = "open checkpoint" if latest else "new part"
-    sketches, features = state.get("sketches", []), state.get("features", [])
-    completed = state.get("completed", [])
-    try:
-        if latest:
-            shutil.copyfile(latest.with_suffix(".SLDPRT"), working_part)
-            model = session.open(str(working_part), silent=True)
-        else:
-            model = session.new_part()
-        active = session.active_doc
-        expected_path = str(working_part) if latest else ""
-        if (int(read(active, "GetType")) != 1
-                or read(active, "GetTitle") != read(model, "GetTitle")
-                or (read(active, "GetPathName") or "") != expected_path):
-            raise RuntimeError("Active document is not the working part")
-
-        stages = build_stages(session, model, sketches, features)
-        if completed != list(stages)[:len(completed)] or (latest and not completed):
-            raise RuntimeError(f"Checkpoint stage sequence is invalid: {completed}")
-        if latest:
-            validate_checkpoint(model, sketches, features)
-            print(f"Resumed after {completed[-1]} from {latest}", flush=True)
-        for current_stage, execute in list(stages.items())[len(completed):]:
-            active = session.active_doc
-            if (read(active, "GetTitle") != read(model, "GetTitle")
-                    or read(active, "GetPathName") != read(model, "GetPathName")):
-                raise RuntimeError("Activate the working part before continuing modeling")
-            execute()
-            save_part(session, model, working_part)
-            completed.append(current_stage)
-            checkpoint = run_dir / f"{len(completed):02d}-{current_stage}.json"
-            shutil.copyfile(working_part, checkpoint.with_suffix(".SLDPRT"))
-            pending = checkpoint.with_suffix(".json.tmp")
-            pending.write_text(json.dumps({
-                "version": 1, "target": str(target), "completed": completed,
-                "features": features, "sketches": sketches,
-            }, ensure_ascii=False, indent=2), encoding="utf-8")
-            pending.replace(checkpoint)
-            latest = checkpoint
-            print(f"Checkpoint: {latest}", flush=True)
-
-        current_stage = "final verification and save"
-        finish_model(session, model, target, sketches, features)
-    except (Exception, KeyboardInterrupt):
-        print(f"Stopped at {current_stage}.", file=sys.stderr, flush=True)
-        if latest:
-            print(f'Resume: python "{Path(__file__).resolve()}" --resume "{latest}"',
-                  file=sys.stderr, flush=True)
-        if model is not None:
-            session.close(model)
-        raise
+    old = json.loads(args.resume.read_text(encoding="utf-8")) if args.resume else {}
+    target = args.output or Path(old.get("target", TARGET))
+    return run_build(target, build_stages(), recipe="bracket-v2", finish=finish_model,
+                     resume=args.resume, pid=args.pid, import_legacy=_import_legacy, entry=__file__)
 
 
 if __name__ == "__main__":

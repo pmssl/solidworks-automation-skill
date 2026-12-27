@@ -44,13 +44,13 @@ def validate_profile(rows):
     close_to(circle["radius_mm"] * 2, HOLE_MM)
 
 
-def validate_solid(model, depth_mm):
+def validate_solid(model, depth_mm, *, width=WIDTH_MM, height=HEIGHT_MM, hole=HOLE_MM):
     body, = model.GetBodies2(0, False) or ()
     bounds = [1000 * value for value in get(body, "GetBodyBox")]
-    for axis, expected in enumerate((WIDTH_MM, HEIGHT_MM, depth_mm)):
+    for axis, expected in enumerate((width, height, depth_mm)):
         close_to(bounds[axis + 3] - bounds[axis], expected)
     volume = get(body, "GetMassProperties", 1.0)[3] * 1e9
-    close_to(volume, (WIDTH_MM * HEIGHT_MM - math.pi * (HOLE_MM / 2) ** 2) * depth_mm, 1e-11)
+    close_to(volume, (width * height - math.pi * (hole / 2) ** 2) * depth_mm, 1e-11)
     faces = get(body, "GetFaces")
     cylinders = [
         get(surface, "CylinderParams")
@@ -62,12 +62,13 @@ def validate_solid(model, depth_mm):
     for coord in cylinder[:2]:
         close_to(coord * 1000, 0)
     close_to(abs(cylinder[5]), 1)
-    close_to(cylinder[6] * 2000, HOLE_MM)
+    close_to(cylinder[6] * 2000, hole)
     return {"bounds_mm": bounds, "volume_mm3": volume, "face_count": len(faces),
             "hole_diameter_mm": cylinder[6] * 2000, "hole_axis_xyz": list(cylinder[3:6])}
 
 
 def validate_history(model, sketch, boss, driving):
+    assert model.ForceRebuild3(False)
     engine = NativeParametric(lambda: (None, model), lambda: sw_part)
     rows = {row["name"]: row for row in engine.model_state()["features"]}
     assert rows[sketch]["type"] == "ProfileFeature" and rows[sketch]["constraint"]["fully_defined"]
@@ -77,7 +78,39 @@ def validate_history(model, sketch, boss, driving):
         dimension = model.Parameter(partial_name)
         assert int(dimension.DrivenState) == 2, partial_name
         close_to(float(dimension.SystemValue) * 1000, expected)
+    parents = sw_part.feature_dependency_graph(model, boss, recursive=False)["edges"]
+    assert any(edge["parent"]["name"] == sketch and edge["child"]["name"] == boss
+               for edge in parents), parents
+    rows[boss]["direct_parents"] = sorted(e["parent"]["name"] for e in parents if e["child"]["name"] == boss)
     return [rows[sketch], rows[boss]]
+
+
+def check_drivers(model, sketch, boss, driving, parameters):
+    """Perturb one input at a time and always restore it before the next trial."""
+    baseline_history = validate_history(model, sketch, boss, driving)
+    baseline = validate_solid(model, DEPTH_MM)
+    trials = []
+    for axis, value in (("width", .85), ("height", .2375), ("hole", .11), ("depth_mm", 2 * DEPTH_MM)):
+        name = parameters[axis]
+        expected = dict(driving, **{name: value})
+        requested = {"depth_mm": DEPTH_MM, axis: value}
+        try:
+            change = update_dimension_mm(model, name, value)
+            assert change["success"] and change["readback_matches"], change
+            history = validate_history(model, sketch, boss, expected)
+            assert history[1]["direct_parents"] == baseline_history[1]["direct_parents"]
+            changed = validate_solid(model, **requested)
+            assert changed["volume_mm3"] > baseline["volume_mm3"]
+        finally:
+            restore = update_dimension_mm(model, name, driving[name])
+            assert restore["success"] and restore["readback_matches"], restore
+            restored_history = validate_history(model, sketch, boss, driving)
+            assert restored_history[1]["direct_parents"] == baseline_history[1]["direct_parents"]
+            restored = validate_solid(model, DEPTH_MM)
+        trials.append({"axis": axis, "change": change, "history": history,
+                       "changed": changed, "restore": restore, "restored": restored})
+        print(f"Verified {name}: {driving[name]} -> {value} -> {driving[name]}", flush=True)
+    return trials
 
 
 def reopen(sw, model, path):
@@ -91,9 +124,16 @@ def reopen(sw, model, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="A new directory for checkpoints and evidence")
-    directory = parser.parse_args().output.resolve()
+    parser.add_argument("--close", action="store_true", help="Close only the verified test Part")
+    parser.add_argument("--pid", type=int, help="Require this active host")
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("Assertions must be enabled")
+    directory = args.output.resolve()
     directory.mkdir(parents=True)
     sw, original = _connect_active()
+    if args.pid and int(get(sw, "GetProcessID")) != args.pid:
+        raise RuntimeError("Wrong SolidWorks process")
     originals = {_doc_id(doc) for doc in get(sw, "GetDocuments") or ()}
     created = None
     sketch_path = directory / "01-profile.SLDPRT"
@@ -108,14 +148,21 @@ def main():
         engine.corner_rectangle(token, -WIDTH_MM / 2, -HEIGHT_MM / 2, WIDTH_MM / 2, HEIGHT_MM / 2)
         engine.circle(token, 0, 0, HOLE_MM / 2)
         driving = {}
+        parameters = {}
         for axis, value in (("horizontal", WIDTH_MM), ("vertical", HEIGHT_MM)):
             row = engine.dimension(token, axis, value)
-            driving["@".join(row["dimension"].split("@")[:2])] = value
+            driving[row["parameter"]] = value
+            parameters["width" if axis == "horizontal" else "height"] = row["parameter"]
+        circle, = (row for row in engine.geometry(token)["segments"] if row["type"] == "arc_or_circle")
+        hole_dimension = engine.radial_dimension(token, circle["index"], "diameter", HOLE_MM)
+        driving[hole_dimension["parameter"]] = HOLE_MM
+        parameters["hole"] = hole_dimension["parameter"]
         engine.auto_define(token)
+        relations = [sw_part.sketch_relation_summary(rel) for rel in sw_part.sketch_relations(model)]
+        assert relations and not any(r["suppressed"] for r in relations)
         profile = engine.geometry(token)["segments"]
         validate_profile(profile)
         sketch = engine.finish(token)["sketch"]
-        driving[f"D3@{sketch}"] = HOLE_MM
         save_part(model, _doc_id(model)[0], str(sketch_path))
         model = reopen(sw, model, sketch_path)
         print("Verified and reopened the fully defined profile checkpoint.", flush=True)
@@ -130,14 +177,10 @@ def main():
         model = reopen(sw, model, solid_path)
         print("Verified and reopened the native extrusion checkpoint.", flush=True)
 
-        depth_dimension = f"D1@{boss}"
-        change = update_dimension_mm(model, depth_dimension, DEPTH_MM * 2)
-        assert change["success"], change
-        changed = validate_solid(model, DEPTH_MM * 2)
-        close_to(changed["volume_mm3"], initial["volume_mm3"] * 2, 1e-11)
-        restored = update_dimension_mm(model, depth_dimension, DEPTH_MM)
-        assert restored["success"], restored
-        validate_solid(model, DEPTH_MM)
+        parameters["depth_mm"] = f"D1@{boss}"
+        trials = check_drivers(model, sketch, boss, driving, parameters)
+        depth = trials[-1]
+        close_to(depth["changed"]["volume_mm3"], initial["volume_mm3"] * 2, 1e-11)
         save_part(model, _doc_id(model)[0], str(final_path))
         model = reopen(sw, model, final_path)
         assert model.ForceRebuild3(False)
@@ -154,7 +197,9 @@ def main():
         evidence = {"solidworks": get_sw_version(sw), "part": str(final_path),
                     "checkpoints": [str(sketch_path), str(solid_path)], "profile": profile,
                     "history": history, "driving_dimensions_mm": driving,
-                    "depth_edit": change, "edited_geometry": changed, "restored_depth": restored,
+                    "depth_edit": depth["change"], "edited_geometry": depth["changed"],
+                    "restored_depth": depth["restore"], "driver_trials": trials,
+                    "baseline": initial, "relations": relations,
                     "reopened_geometry": final_geometry, "step": str(step),
                     "step_preserving_periodic_faces": str(preserved_step)}
         (directory / "geometry-evidence.json").write_text(
@@ -171,7 +216,11 @@ def main():
         if original is not None:
             activate_model_for_preview(original)
         raise
-    print(f"PASS: native profile, checkpoints, depth edit, rebuild and reopened geometry: {final_path}")
+    if args.close:
+        assert Path(_doc_id(model)[1]).resolve() == final_path
+        sw.QuitDoc(_doc_id(model)[0])
+        assert {_doc_id(doc) for doc in get(sw, "GetDocuments") or ()} == originals
+    print(f"PASS: native profile, four driver edits, parent links and reopened geometry: {final_path}")
 
 
 if __name__ == "__main__":

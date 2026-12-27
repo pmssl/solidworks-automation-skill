@@ -45,6 +45,21 @@ class Model:
 
 
 class FillSurfaceTests(unittest.TestCase):
+    def test_reports_unverified_curvature_readback(self):
+        class Definition:
+            def AccessSelections(self, model, component): return True
+            def GetPatchBoundary(self): return (object(),), (0,)
+            def GetCurvatureControl(self, entity): return -1
+            def ReleaseSelectionAccess(self): self.released = True
+
+        model = Model()
+        data = Definition()
+        model.FeatureManager.feature.GetDefinition = lambda: data
+        with self.assertRaisesRegex(RuntimeError, r"boundary readback=\(-1,\)"):
+            sw_part.fill_surface(model, ControlledBoundary(), contact_types=(2,),
+                                 direction_faces=(DirectionFace(),))
+        self.assertTrue(data.released)
+
     def test_single_boundary_contract(self):
         model, boundary = Model(), Boundary()
         feature = sw_part.fill_surface(model, boundary, resolution=3, optimize=False)

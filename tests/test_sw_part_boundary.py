@@ -135,6 +135,26 @@ class BoundaryFeatureTests(unittest.TestCase):
         else:
             os.environ["SW_RUN_INTERACTIVE_BOUNDARY_DIAGNOSTIC"] = self.previous_gate
 
+    def test_planar_face_boundary_recovers_only_a_new_native_feature_on_null_return(self):
+        model = Model()
+        model.SelectionManager.GetSelectedObjectType3 = lambda index, mark: 2
+        previous = Entity("Previous", model)
+        previous.GetTypeName2 = lambda: "Extrusion"
+        previous.GetNextFeature = lambda: None
+        boundary = Entity("Boundary1", model)
+        boundary.GetTypeName2 = lambda: "NetBlend"
+        boundary.GetNextFeature = lambda: None
+        boundary.GetErrorCode = lambda: 0
+        model.FirstFeature = lambda: previous
+        model.FeatureManager.InsertNetBlend2 = mock.Mock(return_value=None)
+        with mock.patch.object(sw_part, "_parallel_boundary_profiles", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "did not create"):
+                sw_part.boundary_boss(model, ("D1A", "D1B"))
+            model.FeatureManager.InsertNetBlend2.side_effect = (
+                lambda *args: setattr(previous, "GetNextFeature", lambda: boundary)
+            )
+            self.assertIs(sw_part.boundary_boss(model, ("D1A", "D1B")), boundary)
+
     def test_boundary_boss_uses_indexed_direction_marks_and_full_signature(self):
         model = Model()
         feature = sw_part.boundary_boss(

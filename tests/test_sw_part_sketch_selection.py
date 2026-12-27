@@ -9,10 +9,10 @@ from pathlib import Path
 import sys
 import types
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
 
 
 def fake_get_com_member(obj, attr_name, *args):
@@ -28,16 +28,14 @@ class FakeVariant:
         pass
 
 
-sys.modules["sw_connect"] = types.SimpleNamespace(get_com_member=fake_get_com_member)
-sys.modules["sw_preflight"] = types.SimpleNamespace(
-    import_com_dependencies=lambda: (
-        types.SimpleNamespace(VT_DISPATCH=9),
-        types.SimpleNamespace(),
-        FakeVariant,
-    )
-)
-
-import sw_part  # noqa: E402
+with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]), patch.dict(sys.modules, {
+    "sw_connect": types.SimpleNamespace(get_com_member=fake_get_com_member),
+    "sw_preflight": types.SimpleNamespace(import_com_dependencies=lambda: (
+        types.SimpleNamespace(VT_DISPATCH=9), types.SimpleNamespace(), FakeVariant,
+    )),
+}):
+    sys.modules.pop("sw_part", None)
+    import sw_part
 
 
 class FakeFeature:

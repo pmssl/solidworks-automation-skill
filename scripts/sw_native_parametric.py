@@ -15,6 +15,12 @@ from typing import Any, Callable
 
 
 FULLY_CONSTRAINED = 3  # swConstrainedStatus_e.swFullyConstrained
+SW_RADIAL_DIMENSION = 5  # swDimensionType_e.swRadialDimension
+SW_DIAMETER_DIMENSION = 6  # swDimensionType_e.swDiameterDimension
+SW_DIMENSION_DRIVING = 2  # swDimensionDrivenState_e.swDimensionDriving
+SW_INPUT_DIMENSION_ON_CREATE = 10  # swInputDimValOnCreate
+SW_OVERDEFINING_DIMENSION_PROMPT = 100  # swSketchOverdefiningDimsPromptToSetState
+SW_OVERDEFINING_DIMENSION_DRIVEN = 101  # swSketchOverdefiningDimsSetDrivenByDefault
 CONSTRAINT_STATES = {
     1: "unknown", 2: "under_defined", 3: "fully_defined",
     4: "over_defined", 5: "no_solution", 6: "invalid_solution",
@@ -92,7 +98,7 @@ def _no_dimension_popup(sw: Any):
         preference = int(constants.swInputDimValOnCreate)
     except (ImportError, AttributeError, TypeError):
         # Verified from the installed SolidWorks 2025 swconst.tlb.
-        preference = 10
+        preference = SW_INPUT_DIMENSION_ON_CREATE
     if preference is None:
         if os.environ.get("SW_NATIVE_DIM_DIALOG_DISABLED") != "1":
             raise RuntimeError(
@@ -109,6 +115,23 @@ def _no_dimension_popup(sw: Any):
     finally:
         if previous:
             sw.SetUserPreferenceToggle(preference, True)
+
+
+@contextmanager
+def _temporary_toggle(sw: Any, preference: int, enabled: bool):
+    previous = bool(sw.GetUserPreferenceToggle(preference))
+    if previous == enabled:
+        yield
+        return
+    try:
+        sw.SetUserPreferenceToggle(preference, enabled)
+        if bool(sw.GetUserPreferenceToggle(preference)) != enabled:
+            raise RuntimeError(f"SolidWorks did not set sketch preference {preference}")
+        yield
+    finally:
+        sw.SetUserPreferenceToggle(preference, previous)
+        if bool(sw.GetUserPreferenceToggle(preference)) != previous:
+            raise RuntimeError(f"SolidWorks did not restore sketch preference {preference}")
 
 
 def _doc_id(model: Any) -> tuple[str, str]:
@@ -171,6 +194,8 @@ def _segment_by_axis(sketch: Any, axis: str) -> tuple[Any, float, float]:
     """Choose an outer H/V line from a single rectangular profile."""
     candidates: list[tuple[float, float, Any, float, float]] = []
     for seg in _com_get(sketch, "GetSketchSegments") or ():
+        if bool(getattr(seg, "ConstructionGeometry", False)) or int(_com_get(seg, "GetType")) != 0:
+            continue
         try:
             start = _com_get(seg, "GetStartPoint2")
             end = _com_get(seg, "GetEndPoint2")
@@ -601,32 +626,122 @@ class NativeParametric:
                 "segments": segments, "constraint": _sketch_status(sketch)}
 
     def dimension(self, token: str, axis: str, value_mm: float) -> dict:
+        value = _mm(value_mm)
+        if axis not in ("horizontal", "vertical"):
+            raise ValueError("Expected horizontal or vertical")
         model = self._bound(token, require_open=True)
         sketch = model.SketchManager.ActiveSketch
+        if _sketch_status(sketch)["fully_defined"]:
+            raise RuntimeError("Sketch is fully defined. Edit the existing dimension")
         seg, x, y = _segment_by_axis(sketch, axis)
         model.ClearSelection2(True)
-        if not seg.Select4(False, _empty_dispatch()):
-            raise RuntimeError("Could not select target sketch segment")
-        offset = 0.012 if axis == "horizontal" else 0.016
+        display = None
+        original = None
+        try:
+            if not seg.Select4(False, _empty_dispatch()):
+                raise RuntimeError("Could not select target sketch segment")
+            sw, _ = self.connect()
+            with _no_dimension_popup(sw):
+                display = model.AddDimension2(x + (.016 if axis == "vertical" else 0),
+                                              y + (.012 if axis == "horizontal" else 0), 0.0)
+            if display is None:
+                raise RuntimeError("AddDimension2 returned no dimension")
+            dim = display.GetDimension2(0)
+            if dim is None or int(dim.DrivenState) != SW_DIMENSION_DRIVING:
+                raise RuntimeError("Dimension is reference/driven")
+            original = float(dim.SystemValue)
+            dim.SystemValue = value
+            actual = float(dim.SystemValue) * 1000
+            status = _sketch_status(sketch)
+            if (not math.isclose(actual, value_mm, rel_tol=1e-8, abs_tol=1e-6)
+                    or status["constrained_status_code"] not in (2, FULLY_CONSTRAINED)):
+                raise RuntimeError(f"Dimension did not solve: {actual:.6g} mm, {status}")
+            name = str(dim.FullName)
+            return {"status": "ok", "dimension": name, "parameter": "@".join(name.split("@")[:2]),
+                    "axis": axis, "value_mm": actual, "driving": True, "constraint": status}
+        except Exception as exc:
+            if display is not None:
+                try:
+                    if original is not None:
+                        dim.SystemValue = original
+                finally:
+                    if (not self.part_ops()._select_display_dimension(model, display)
+                            or not model.Extension.DeleteSelection2(0)):
+                        raise RuntimeError("Could not roll back the new sketch dimension") from exc
+            raise
+        finally:
+            model.ClearSelection2(True)
+
+    def radial_dimension(self, token: str, segment_index: int, kind: str, value_mm: float) -> dict:
+        """Add a native driving radius or diameter to a circle or arc in the active sketch."""
+        if kind not in ("radius", "diameter"):
+            raise ValueError("kind must be 'radius' or 'diameter'")
+        value = _mm(value_mm)
+        is_diameter = kind == "diameter"
+        model = self._bound(token, require_open=True)
+        sketch = model.SketchManager.ActiveSketch
+        segments = _com_get(sketch, "GetSketchSegments") or ()
+        if type(segment_index) is not int or not 0 <= segment_index < len(segments):
+            raise ValueError("segment_index must be a nonnegative index from the current sketch geometry")
+        segment = segments[segment_index]
+        if int(_com_get(segment, "GetType")) != 1:  # swSketchSegments_e.swSketchARC
+            raise ValueError("A radius or diameter dimension requires a circle or circular arc")
+        if _sketch_status(sketch)["fully_defined"]:
+            raise RuntimeError("The sketch is fully defined; edit the existing dimension instead")
+
+        center = _com_get(segment, "GetCenterPoint2")
+        offset = float(_com_get(segment, "GetRadius")) + 0.005
+        expected_type = SW_DIAMETER_DIMENSION if is_diameter else SW_RADIAL_DIMENSION
+        expected_radius = value / 2 if is_diameter else value
+        add = model.AddDiameterDimension2 if is_diameter else model.AddRadialDimension2
         sw, _ = self.connect()
-        with _no_dimension_popup(sw):
-            display = model.AddDimension2(x + (offset if axis == "vertical" else 0),
-                                          y + (offset if axis == "horizontal" else 0), 0.0)
-        if display is None:
-            raise RuntimeError("AddDimension2 returned no dimension")
-        dim = display.GetDimension2(0)
-        if dim is None:
-            raise RuntimeError("No model dimension behind display dimension")
-        if int(dim.DrivenState) != 2:  # swDimensionDriving
-            raise RuntimeError("Dimension is reference/driven, not a driving dimension")
-        dim.SystemValue = _mm(value_mm)
-        actual = float(dim.SystemValue) * 1000
-        if abs(actual - value_mm) > 1e-3:
-            raise RuntimeError(f"Dimension readback mismatch: {actual:.6g} mm")
         model.ClearSelection2(True)
-        return {"status": "ok", "dimension": str(dim.FullName),
-                "axis": axis, "value_mm": actual, "driving": True,
-                "constraint": _sketch_status(sketch)}
+        display = None
+        original_value = None
+        try:
+            selection = _com_get(model.SelectionManager, "CreateSelectData")
+            selection.Mark = 0
+            if not segment.Select4(False, selection):
+                raise RuntimeError("Could not select the target sketch circle or arc")
+            with (
+                _temporary_toggle(sw, SW_OVERDEFINING_DIMENSION_PROMPT, False),
+                _temporary_toggle(sw, SW_OVERDEFINING_DIMENSION_DRIVEN, True),
+                _temporary_toggle(sw, SW_INPUT_DIMENSION_ON_CREATE, False),
+            ):
+                display = add(float(center.X) + offset, float(center.Y) + offset, 0.0)
+            if display is None:
+                raise RuntimeError(f"SolidWorks could not create the sketch {kind} dimension")
+            dim = display.GetDimension2(0)
+            if dim is None or int(dim.DrivenState) != SW_DIMENSION_DRIVING:
+                raise RuntimeError("The new dimension is reference/driven; the selected geometry may already be constrained")
+            if int(_com_get(display, "Type2")) != expected_type:
+                raise RuntimeError(f"SolidWorks created an unexpected dimension type for {kind}")
+
+            original_value = float(dim.SystemValue)
+            dim.SystemValue = value
+            actual = float(dim.SystemValue)
+            radius = float(_com_get(segment, "GetRadius"))
+            constraint = _sketch_status(sketch)
+            if (not math.isclose(actual, value, rel_tol=1e-8, abs_tol=1e-9)
+                    or not math.isclose(radius, expected_radius, rel_tol=1e-8, abs_tol=1e-9)
+                    or constraint["constrained_status_code"] not in (2, FULLY_CONSTRAINED)):
+                raise RuntimeError(f"Sketch {kind} did not solve to the requested geometry")
+            return {"status": "ok", "sketch": self.session.sketch_name, "kind": kind,
+                    "dimension": str(dim.FullName), "parameter": f"{dim.Name}@{self.session.sketch_name}",
+                    "value_mm": actual * 1000.0, "radius_mm": radius * 1000.0,
+                    "driving": True, "constraint": constraint}
+        except Exception as exc:
+            if display is not None:
+                try:
+                    if original_value is not None:
+                        dim.SystemValue = original_value
+                finally:
+                    if (not self.part_ops()._select_display_dimension(model, display)
+                            or not model.Extension.DeleteSelection2(0)):
+                        raise RuntimeError("Could not roll back the new sketch dimension") from exc
+            raise
+        finally:
+            model.ClearSelection2(True)
 
     def relation(self, token: str, axis: str) -> dict:
         model = self._bound(token, require_open=True)

@@ -11,11 +11,17 @@ from scripts.sw_review import activate_model_for_preview
 from scripts.sw_skill_session import run_action
 
 
-def main() -> None:
+def main(observed=None) -> None:
     sw = win32com_client.GetActiveObject("SldWorks.Application")
     original = get_com_member(sw, "ActiveDoc")
     with TemporaryDirectory() as cwd, get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
         def run(action, session_id=None, **params):
+            if observed is not None:
+                from tests.record_api_usage import _record_action
+
+                result, called = pool.apply_async(_record_action, (action, params, session_id)).get(timeout=45)
+                observed.update(called)
+                return result
             pending = pool.apply_async(run_action, (action, params, session_id))
             return pending.get(timeout=45)
 
@@ -56,7 +62,11 @@ def main() -> None:
                 cut_token = run("begin", expected_document_title=title,
                                 plane_name=plane_name)["session_id"]
                 cut_tokens.append(cut_token)
-                run("circle", cut_token, center_x_mm=center, center_y_mm=0, radius_mm=radius)
+                run("circle", cut_token, center_x_mm=center, center_y_mm=0, radius_mm=radius - 0.5)
+                circular_segment, = run("geometry", cut_token)["segments"]
+                size = run("radial_dimension", cut_token, segment_index=circular_segment["index"],
+                           kind="diameter", value_mm=2 * radius)
+                assert size["driving"] and abs(size["radius_mm"] - radius) < 1e-6, size
                 run("auto_define", cut_token)
                 run("finish", cut_token)
                 sketch_plane = run("sketch_plane", cut_token)

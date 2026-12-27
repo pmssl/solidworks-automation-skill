@@ -52,10 +52,23 @@ class DesignTableInspectionTests(unittest.TestCase):
         self.assertEqual((result["total_rows"], result["total_columns"]), (4, 3))
         self.assertEqual((result["start_row"], result["start_column"]), (1, 1))
 
-    def test_negative_extent_dispatch_is_treated_as_absent(self):
+    def test_negative_extents_are_unavailable_for_confirmed_existing_table(self):
+        result = sw_document_data.inspect_design_table(Model(PhantomTable()))
+        self.assertTrue(result["exists"])
+        self.assertIsNone(result["total_rows"])
+        self.assertIsNone(result["start_column"])
+
+    def test_negative_extent_dispatch_without_existence_flag_is_treated_as_absent(self):
         model = Model(PhantomTable())
-        model.Extension.HasDesignTable = True
+        del model.Extension
         self.assertFalse(sw_document_data.inspect_design_table(model)["exists"])
+
+    def test_confirmed_existing_table_without_dispatch(self):
+        model = Model()
+        model.Extension.HasDesignTable = True
+        result = sw_document_data.inspect_design_table(model)
+        self.assertTrue(result["exists"])
+        self.assertIsNone(result["total_columns"])
 
 
 if __name__ == "__main__":

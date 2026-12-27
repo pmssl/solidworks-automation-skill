@@ -35,6 +35,15 @@ def load_capabilities(path: str | Path | None = None) -> dict[str, Any]:
     for item in payload["capabilities"]:
         if not isinstance(item, dict) or not item.get("id") or item.get("level") not in VALID_LEVELS:
             raise ValueError(f"能力清单条目无效: {item!r}")
+    if "api_verification" in payload:
+        declared = set(payload["verified_versions"]["solidworks"])
+        for item in payload["capabilities"]:
+            unknown = set(item["verified_versions"]) - declared
+            if unknown:
+                raise ValueError(f"未登记的宿主版本: {sorted(unknown)}")
+        for key in ("index", "evidence"):
+            if not (source.parent / payload["api_verification"][key]).is_file():
+                raise ValueError(f"缺少逐 API 验证文件: {key}")
     backends = payload.get("backend_catalog", {})
     routes = payload.get("operation_routes", [])
     if not isinstance(backends, dict) or not all(isinstance(item, dict) for item in backends.values()):

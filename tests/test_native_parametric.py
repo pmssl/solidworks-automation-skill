@@ -3,6 +3,7 @@
 import math
 import os
 import unittest
+from types import SimpleNamespace
 
 from scripts.sw_native_parametric import NativeParametric
 
@@ -410,7 +411,8 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(begun["sketch"], "Sketch1")
         self.engine.rectangle(token, 100, 60)
         self.assertFalse(self.engine.status(token)["fully_defined"])
-        self.engine.dimension(token, "horizontal", 100)
+        width = self.engine.dimension(token, "horizontal", 100)
+        self.assertEqual(width["parameter"], "D1@Sketch1")
         self.engine.dimension(token, "vertical", 60)
         self.assertTrue(self.engine.status(token)["fully_defined"])
         self.engine.finish(token)
@@ -419,6 +421,125 @@ class NativeTests(unittest.TestCase):
         state = self.engine.model_state(token)
         self.assertEqual(state["solid_body_count"], 1)
         self.assertIn("Sketch1", [f["name"] for f in state["features"]])
+
+    def test_linear_dimension_rejects_invalid_requests_before_adding(self):
+        token = self.engine.begin("Part1", "Front Plane")["session_id"]
+        self.engine.rectangle(token, 100, 60)
+        for axis, size in (("horizontal", 0), ("vertical", math.nan), ("other", 5)):
+            with self.assertRaises(ValueError):
+                self.engine.dimension(token, axis, size)
+        self.assertEqual(self.model.SketchManager.ActiveSketch.dim_count, 0)
+
+    def test_linear_dimension_skips_construction_and_arc(self):
+        from scripts.sw_native_parametric import _segment_by_axis
+        sketch = Sketch()
+        guide = Segment((0, 0), (0.15, 0))
+        guide.ConstructionGeometry = True
+        line = Segment((0, 0), (0.01, 0))
+        sketch.segments = [guide, ArcSegment((0, 0), .1, (-.1, 0), (.1, 0)), line]
+        chosen, x, y = _segment_by_axis(sketch, "horizontal")
+        self.assertAlmostEqual(x, .005)
+        self.assertAlmostEqual(y, 0)
+
+    def radial_fixture(self, token, kind, *, driven_state=2, update_radius=True):
+        self.engine.circle(token, 0, 0, 7)
+        segment, = self.model.SketchManager.ActiveSketch.segments
+        preferences = {10: True, 100: True, 101: False}
+        original = preferences.copy()
+        self.sw.GetUserPreferenceToggle = preferences.__getitem__
+        self.sw.SetUserPreferenceToggle = preferences.__setitem__
+        selection_data = SimpleNamespace(Mark=-1)
+        self.model.SelectionManager = SimpleNamespace(CreateSelectData=lambda: selection_data)
+
+        def select(append, data):
+            self.assertFalse(append)
+            self.assertIs(data, selection_data)
+            self.assertEqual(data.Mark, 0)
+            return True
+
+        segment.Select4 = select
+        factor = 2 if kind == "diameter" else 1
+
+        class RadialDimension:
+            Name = "D4"
+            FullName = "D4@Sketch1@Part1.Part"
+            DrivenState = driven_state
+            _value = segment.radius * factor
+
+            @property
+            def SystemValue(self):
+                return self._value
+
+            @SystemValue.setter
+            def SystemValue(self, value):
+                self._value = value
+                if update_radius:
+                    segment.radius = value / factor
+
+        dimension = RadialDimension()
+        display = SimpleNamespace(Type2=6 if kind == "diameter" else 5,
+                                  GetDimension2=lambda _: dimension)
+        deleted = []
+        self.engine.part_ops = lambda: SimpleNamespace(
+            _select_display_dimension=lambda model, selected: model is self.model and selected is display,
+        )
+        def delete(flags):
+            deleted.append(flags)
+            return True
+
+        self.model.Extension = SimpleNamespace(DeleteSelection2=delete)
+
+        def add(*_):
+            self.assertEqual(preferences, {10: False, 100: False, 101: True})
+            return display
+
+        if kind == "diameter":
+            self.model.AddDiameterDimension2 = add
+        else:
+            self.model.AddRadialDimension2 = add
+        return segment, dimension, deleted, preferences, original
+
+    def test_native_radial_dimensions_report_distinct_radius_and_diameter(self):
+        for kind, expected_radius in (("diameter", 9), ("radius", 18)):
+            with self.subTest(kind=kind):
+                self.model = Model("Part1")
+                self.sw = SwApp()
+                self.engine = NativeParametric(lambda: (self.sw, self.model), lambda: PartOps)
+                token = self.engine.begin("Part1", "Front Plane")["session_id"]
+                _, _, deleted, preferences, original = self.radial_fixture(token, kind)
+                result = self.engine.radial_dimension(token, 0, kind, 18)
+                self.assertEqual(result["parameter"], "D4@Sketch1")
+                self.assertAlmostEqual(result["value_mm"], 18)
+                self.assertAlmostEqual(result["radius_mm"], expected_radius)
+                self.assertEqual(preferences, original)
+                self.assertEqual(deleted, [])
+
+    def test_radial_dimension_removes_reference_dimension(self):
+        token = self.engine.begin("Part1", "Front Plane")["session_id"]
+        segment, _, deleted, preferences, original = self.radial_fixture(token, "diameter", driven_state=1)
+        with self.assertRaisesRegex(RuntimeError, "reference/driven"):
+            self.engine.radial_dimension(token, 0, "diameter", 18)
+        self.assertEqual(deleted, [0])
+        self.assertAlmostEqual(segment.radius, 0.007)
+        self.assertEqual(preferences, original)
+
+    def test_radial_dimension_restores_its_initial_value_if_geometry_did_not_solve(self):
+        token = self.engine.begin("Part1", "Front Plane")["session_id"]
+        _, dim, deleted, preferences, original = self.radial_fixture(token, "radius", update_radius=False)
+        with self.assertRaisesRegex(RuntimeError, "did not solve"):
+            self.engine.radial_dimension(token, 0, "radius", 18)
+        self.assertAlmostEqual(dim.SystemValue, 0.007)
+        self.assertEqual(deleted, [0])
+        self.assertEqual(preferences, original)
+
+    def test_radial_dimension_rejects_non_arc_and_invalid_index(self):
+        token = self.engine.begin("Part1", "Front Plane")["session_id"]
+        self.engine.line(token, 0, 0, 10, 0)
+        for index in (-1, 1, True):
+            with self.assertRaisesRegex(ValueError, "segment_index"):
+                self.engine.radial_dimension(token, index, "radius", 5)
+        with self.assertRaisesRegex(ValueError, "circle or circular arc"):
+            self.engine.radial_dimension(token, 0, "radius", 5)
 
     def test_missing_native_corner_rectangle_is_created_with_exact_lines(self):
         token = self.engine.begin("Part1", "Front Plane")["session_id"]

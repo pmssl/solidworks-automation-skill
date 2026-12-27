@@ -9,9 +9,13 @@ from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
 PERSISTENCE_REGRESSIONS = {
+    "native_bracket_persistence_live_smoke.py",
+    "native_part_accuracy_live_smoke.py",
     "native_extrude_end_conditions_live_smoke.py",
+    "native_flatten_edge_anchor_persistence_live_smoke.py",
     "native_persistent_edge_vertex_topology_live_smoke.py",
     "native_persistent_reference_live_smoke.py",
+    "native_split_persistence_live_smoke.py",
 }
 
 

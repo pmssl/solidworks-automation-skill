@@ -36,6 +36,11 @@ class Model:
 
 
 class SplitTests(unittest.TestCase):
+    def test_public_preview_does_not_commit(self):
+        model = Model()
+        self.assertEqual(sw_part.preview_split_bodies(model, Tool()), model.FeatureManager.preview)
+        self.assertIsNone(model.FeatureManager.args)
+
     def test_split_contract(self):
         model = Model()
         with patch.dict("os.environ", {"SW_RUN_INTERACTIVE_SPLIT_DIAGNOSTIC": "1"}):
@@ -68,9 +73,22 @@ class SplitTests(unittest.TestCase):
                 )
         self.assertIsNone(model.FeatureManager.args)
 
-    def test_public_entry_is_blocked(self):
+    def test_public_entry_blocks_child_exports(self):
         with self.assertRaisesRegex(RuntimeError, "interactive Save As"):
             sw_part.split_bodies(Model(), Tool(), save_paths=("a.SLDPRT", "b.SLDPRT"))
+
+    def test_public_entry_needs_a_saved_part_and_keeps_bodies_in_place(self):
+        model = Model()
+        with self.assertRaisesRegex(RuntimeError, "already saved"):
+            sw_part.split_bodies(model, Tool())
+        self.assertIsNone(model.FeatureManager.args)
+        model.GetPathName = lambda: r"D:\parts\source.SLDPRT"
+        result = sw_part.split_bodies(model, Tool())
+        self.assertIs(result["feature"], model.FeatureManager.feature)
+        _bodies, consume, _origins, paths, template = model.FeatureManager.args
+        self.assertFalse(consume)
+        self.assertEqual(tuple(paths.value), ("", ""))
+        self.assertEqual(template, "")
 
 
 if __name__ == "__main__":

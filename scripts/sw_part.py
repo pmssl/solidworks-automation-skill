@@ -375,11 +375,10 @@ def edge_geometry(edge):
 def _select_boundary_entity(model, entity, *, append=False, mark=0):
     """Select Boundary inputs through the entity-category contract SW expects.
 
-    Direct ``IEdge.Select4`` is reported as ``swSelREFEDGES`` (51), while the
-    Boundary API examples require ``SelectByID2(..., "EDGE", ...)`` and
-    ``swSelEDGES`` (1).  Resolve true B-Rep edges by semantic midpoint and use
-    the documented selection route; non-edge entities retain mark-aware
-    object selection and are validated before the dangerous feature call.
+    Use the documented ``SelectByID2(..., "EDGE", ...)`` route for B-Rep
+    edges. SolidWorks can report type 1 for a solid edge and type 51 for
+    a sheet edge, even with the same selection method. Non-edge entities
+    retain mark-aware object selection.
     """
     try:
         midpoint = edge_geometry(entity)["midpoint"]
@@ -4215,6 +4214,26 @@ def knit_surfaces(
     return feature
 
 
+def untrim_surface_holes(model, face):
+    """Close interior holes by extending the selected sheet face's underlying surface."""
+    if face is None:
+        raise ValueError("untrim requires a sheet face")
+    body = get_com_member(face, "GetBody")
+    if body is None or int(get_com_member(body, "GetType")) != 1:  # swSheetBody
+        raise ValueError("untrim requires a sheet face")
+    model.ClearSelection2(True)
+    try:
+        if not _select_com_object_with_data(model, face, append=False, mark=0):
+            raise RuntimeError("could not select the sheet face for Untrim Surface")
+        # swFaceUntrimTypeInternalEdges. Edge mode is unused for a face selection.
+        feature = model.FeatureManager.InsertUntrimSurface2(1, 2, 0.0, True, False)
+    finally:
+        model.ClearSelection2(True)
+    if feature is None or get_com_member(feature, "GetTypeName2") != "UnTrimRefSurf":
+        raise RuntimeError("SolidWorks did not create the Untrim Surface feature")
+    return feature
+
+
 def fill_surface(
     model, boundaries, *, resolution=2, optimize=True, constraint_curves=(),
     contact_types=None, direction_faces=None,
@@ -4258,9 +4277,8 @@ def fill_surface(
             model.ClearSelection2(True)
             raise RuntimeError(f"failed to select fill-surface constraint curve {index}")
     # InsertFillSurface2 documents all four geometry/control inputs as arrays.
-    # Keep the one-boundary case as explicit SAFEARRAYs too: SW2025 accepts
-    # scalar 0/1 values, but silently downgrades scalar swCurvature (2) to
-    # swContact while still returning a feature with error code 0.
+    # Keep the one-boundary case as explicit SAFEARRAYs too. The returned
+    # feature alone does not confirm that the requested control can be read back.
     patch_boundaries = _dispatch_array(values)
     contact_argument = VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_I4, controls)
     null_object = VARIANT(pythoncom.VT_DISPATCH, None)
@@ -4285,6 +4303,23 @@ def fill_surface(
         feature = _last_model_feature(model)
     if feature is None or _feature_key(feature) == _feature_key(before_last):
         raise RuntimeError("SolidWorks did not create the Fill Surface feature")
+    if 2 in controls:
+        definition = get_com_member(feature, "GetDefinition")
+        data = _typed_sldworks_interface(
+            definition, "IFillSurfaceFeatureData",
+        )
+        if data is None or not get_com_member(definition, "AccessSelections", model, _empty_callout()):
+            raise RuntimeError(f"could not access created Fill Surface {feature.Name!r} for curvature verification")
+        try:
+            entities, _ = data.GetPatchBoundary()
+            readback = tuple(data.GetCurvatureControl(entity) for entity in _as_tuple(entities))
+        finally:
+            data.ReleaseSelectionAccess()
+        if readback.count(2) != controls.count(2):
+            raise RuntimeError(
+                f"Fill Surface {feature.Name!r} could not verify {controls.count(2)} "
+                f"requested curvature controls; boundary readback={readback!r}"
+            )
     return feature
 
 
@@ -4503,6 +4538,53 @@ def replace_faces(model, target_faces, replacement_surface_body):
         model.ClearSelection2(True)
 
 
+def _trim_region_area(faces):
+    return sum(get_com_member(face, "GetArea") for face in faces)
+
+
+def _trim_region_contains(faces, point):
+    return any(math.dist(point, get_com_member(face, "GetClosestPointOn", *point)[:3]) <= 1e-7
+               for face in faces)
+
+
+def _mutual_retained_area(temporary_bodies, remove_points):
+    """Resolve distinct removed regions and total the area of those retained."""
+    removed_indices = set()
+    region_faces = [get_com_member(body, "GetFaces") for body in temporary_bodies]
+    for point in remove_points:
+        matches = [
+            index for index, faces in enumerate(region_faces)
+            if _trim_region_contains(faces, point)
+        ]
+        if len(matches) != 1 or matches[0] in removed_indices:
+            raise RuntimeError(f"mutual trim point must select one distinct temporary region: {point}")
+        removed_indices.add(matches[0])
+    retained = [_trim_region_area(faces) for index, faces in enumerate(region_faces)
+                if index not in removed_indices]
+    if not retained:
+        raise RuntimeError("mutual Surface Trim must retain at least one region")
+    return sum(retained)
+
+
+def _part_trim_faces(model):
+    return [face for kind in (0, 1)
+            for body in _as_tuple(get_com_member(model, "GetBodies2", kind, False))
+            for face in get_com_member(body, "GetFaces")]
+
+
+def _verify_mutual_trim_regions(model, feature, expected_area, remove_points, tool_count):
+    data = _typed_sldworks_interface(get_com_member(feature, "GetDefinition"), "ISurfaceTrimFeatureData")
+    faces = _part_trim_faces(model)
+    actual_area = _trim_region_area(faces)
+    if (data.GetType() != 1 or data.GetTrimToolsCount() != tool_count
+            or not math.isclose(actual_area, expected_area, rel_tol=1e-6, abs_tol=1e-10)
+            or any(_trim_region_contains(faces, point) for point in remove_points)):
+        raise RuntimeError(
+            f"mutual Surface Trim {feature.Name!r} did not retain the requested regions "
+            f"(expected area={expected_area}, actual area={actual_area})"
+        )
+
+
 def trim_surface_standard(
     model, trim_tools, keep_points, *, split_system=True,
     extend_linearly=False, sew=False, target_surfaces=None, mutual_trim=False,
@@ -4512,8 +4594,9 @@ def trim_surface_standard(
 
     ``mutual_trim=True`` uses all selected intersecting surfaces as trim tools;
     otherwise the selected surface, plane, or sketch is the standard trim tool.
-    Each model-space point selects one temporary ``SURFACEBODY`` piece to keep
-    before ``PostTrimSurface`` finalizes the feature.
+    Each model-space point identifies a temporary region to keep or remove.
+    For coordinate-driven mutual removal, pass the input bodies again as
+    ``target_surfaces`` to verify the regions before and after submission.
     """
     tools = _as_tuple(trim_tools)
     points = tuple(tuple(float(value) for value in point) for point in _as_tuple(keep_points))
@@ -4537,6 +4620,13 @@ def trim_surface_standard(
     ):
         raise ValueError(
             "mutual_surface_points requires one finite XYZ point per mutual trim surface"
+        )
+    verify_removals = bool(mutual_points and remove_picked and target_surfaces is not None)
+    targets = _as_tuple(target_surfaces) if target_surfaces is not None else ()
+    untouched_area = 0.0
+    if verify_removals:
+        untouched_area = _trim_region_area(_part_trim_faces(model)) - sum(
+            _trim_region_area(get_com_member(body, "GetFaces")) for body in targets
         )
     model.ClearSelection2(True)
     tool_boxes = []
@@ -4575,21 +4665,28 @@ def trim_surface_standard(
         )
         if not bool(prepared):
             raise RuntimeError("SolidWorks could not prepare the Surface Trim feature")
-        model.FeatureManager.SolidForTrim = bool(solid_for_trim)
+        if not verify_removals:
+            model.FeatureManager.SolidForTrim = bool(solid_for_trim)
         # The selected tools are consumed by PreTrimSurface. Subsequent
         # SURFACEBODY selections identify pieces to keep/remove.
-        targets = _as_tuple(target_surfaces) if target_surfaces is not None else ()
         temporary_bodies = []
         for target in targets:
             temporary_bodies.extend(_as_tuple(
                 _safe_com_member(model.FeatureManager, "GetPreTrimmedBodies", target)
             ))
+        expected_area = (
+            _mutual_retained_area(temporary_bodies, points) if verify_removals else None
+        )
         selected_temporary = set()
         for point in points:
             selected = model.Extension.SelectByID2(
                 "", "SURFACEBODY", point[0], point[1], point[2],
                 True, 0, _empty_callout(), 0,
             )
+            # In mutual remove mode, SW2025 can consume a region pick without
+            # adding it to the public selection list or returning True.
+            if verify_removals:
+                continue
             if not bool(selected) and temporary_bodies:
                 candidates = []
                 for index, body in enumerate(temporary_bodies):
@@ -4630,6 +4727,8 @@ def trim_surface_standard(
                 ))
                 for index in range(1, selected_before_post + 1)
             )
+        if verify_removals:
+            model.FeatureManager.SolidForTrim = bool(solid_for_trim)
         feature = model.FeatureManager.PostTrimSurface(bool(sew))
     finally:
         model.ClearSelection2(True)
@@ -4645,6 +4744,8 @@ def trim_surface_standard(
             f"selected_types_before_post={selected_types_before_post}, "
             f"tool_boxes={tool_boxes})"
         )
+    if verify_removals:
+        _verify_mutual_trim_regions(model, feature, untouched_area + expected_area, points, len(tools))
     return feature
 
 
@@ -4863,13 +4964,35 @@ def radiate_surface_evidence(feature, model=None):
 
 def flatten_surface(
     model, faces, anchor_vertex, *, accuracy_factor=5, use_tears=False,
+    map_edges=(), tear_edges=(), guide_edges=(), anchor_point=None,
 ):
-    """Create a native Surface Flatten feature from faces and one anchor vertex."""
+    """Create a native Surface Flatten with optional mapped curves and relief cuts.
+
+    Control entities must lie on the source surface. Relief cuts must meet a
+    source boundary and supplying them enables the native tear option. Guide
+    edges use the legacy creation API and cannot be combined with map or tear
+    options.
+    To anchor at a point on an edge, pass the edge as the third argument and
+    its model-space XYZ coordinates in metres as `anchor_point`.
+    """
     selected_faces = tuple(_as_tuple(faces))
+    mapped = _as_tuple(map_edges)
+    tears = _as_tuple(tear_edges)
+    guides = _as_tuple(guide_edges)
+    if guides and (mapped or tears or use_tears):
+        raise ValueError("Surface Flatten guide edges cannot be combined with map or tear options")
     if not selected_faces:
         raise ValueError("at least one face or surface is required to flatten")
     if anchor_vertex is None:
-        raise ValueError("an anchor vertex is required to flatten a surface")
+        raise ValueError("an anchor vertex or edge is required to flatten a surface")
+    if anchor_point is not None:
+        anchor_point = tuple(float(coordinate) for coordinate in anchor_point)
+        if len(anchor_point) != 3 or not all(math.isfinite(coordinate) for coordinate in anchor_point):
+            raise ValueError("Surface Flatten anchor_point must contain three finite coordinates")
+        closest = _as_tuple(_safe_com_member(anchor_vertex, "GetClosestPointOn", *anchor_point))
+        if (_safe_com_member(anchor_vertex, "GetCurve") is None or len(closest) < 3
+                or not math.isclose(math.dist(closest[:3], anchor_point), 0, abs_tol=1e-8)):
+            raise ValueError("Surface Flatten anchor_point must lie on the supplied edge")
     accuracy = int(accuracy_factor)
     if accuracy not in range(1, 11):
         raise ValueError("surface-flatten accuracy_factor must be in the range 1..10")
@@ -4884,18 +5007,74 @@ def flatten_surface(
         if not _select_com_object_with_data(
             model, anchor_vertex, append=True, mark=16,
         ):
-            raise RuntimeError("failed to select flatten-surface anchor vertex")
-        feature = get_com_member(
-            model.FeatureManager, "InsertFlattenSurface2",
-            accuracy, bool(use_tears),
-        )
+            raise RuntimeError("failed to select flatten-surface anchor")
+        if anchor_point is not None:
+            selection = _typed_sldworks_interface(model.SelectionManager, "ISelectionMgr")
+            if not selection.SetSelectionPoint2(1, 16, *anchor_point):
+                raise RuntimeError("failed to set the Surface Flatten edge pick point")
+            picked = _as_tuple(get_com_member(selection, "GetSelectionPoint2", 1, 16))
+            if len(picked) != 3 or not math.isclose(math.dist(picked, anchor_point), 0, abs_tol=1e-8):
+                raise RuntimeError("SolidWorks did not retain the requested Surface Flatten pick point")
+        # InsertFlattenSurface2 uses separate selection roles for map and tear curves.
+        for role, mark, entities in (("guide", 2, guides), ("map", 4, mapped), ("tear", 8, tears)):
+            for index, entity in enumerate(entities):
+                if not _select_com_object_with_data(model, entity, append=True, mark=mark):
+                    raise RuntimeError(f"failed to select flatten-surface {role} edge {index}")
+        if guides:
+            feature = get_com_member(model.FeatureManager, "InsertFlattenSurface", accuracy)
+        else:
+            feature = get_com_member(
+                model.FeatureManager, "InsertFlattenSurface2", accuracy, bool(use_tears or tears),
+            )
     finally:
         model.ClearSelection2(True)
     if feature is None:
         feature = _last_model_feature(model)
     if feature is None or _feature_key(feature) == _feature_key(before_last):
         raise RuntimeError("SolidWorks did not create the Surface Flatten feature")
+    if guides or mapped or tears or anchor_point is not None:
+        evidence = flatten_surface_evidence(feature, model)
+        if anchor_point is not None and not evidence["has_anchor_vertex"]:
+            raise RuntimeError(f"Surface Flatten did not retain an anchor: {evidence}")
+        if (
+            evidence["feature_type"] != "FlattenSurface"
+            or evidence["feature_error_code"] != 0
+            or (guides and evidence["guide_edge_count"] != len(guides))
+            or evidence["map_edge_count"] != len(mapped)
+            or evidence["tear_edge_count"] != len(tears)
+            or (tears and not evidence["should_make_tears"])
+        ):
+            raise RuntimeError(
+                f"Surface Flatten did not retain the requested control edges; inspect "
+                f"{evidence['feature_name']!r}: {evidence}"
+            )
     return feature
+
+
+def set_flatten_surface_accuracy(model, feature, accuracy_factor):
+    """Edit the accuracy of an existing native Surface Flatten and rebuild."""
+    accuracy = int(accuracy_factor)
+    if accuracy not in range(1, 11) or accuracy != accuracy_factor:
+        raise ValueError("surface-flatten accuracy_factor must be an integer in the range 1..10")
+    if feature is None or get_com_member(feature, "GetTypeName2") != "FlattenSurface":
+        raise ValueError("a native Surface Flatten feature is required")
+    data = get_com_member(feature, "GetDefinition")
+    if data is None or not data.AccessSelections(model, _empty_callout()):
+        raise RuntimeError("could not access Surface Flatten selections for editing")
+    modified = False
+    try:
+        data.AccuracyFactor = accuracy
+        modified = bool(feature.ModifyDefinition(data, model, _empty_callout()))
+    finally:
+        if not modified:
+            _safe_com_member(data, "ReleaseSelectionAccess")
+    if not modified:
+        raise RuntimeError("SolidWorks did not apply the Surface Flatten definition")
+    rebuilt = bool(model.ForceRebuild3(False))
+    evidence = flatten_surface_evidence(feature, model)
+    if not rebuilt or evidence["accuracy_factor"] != accuracy or evidence["feature_error_code"]:
+        raise RuntimeError(f"Surface Flatten accuracy edit failed verification: {evidence}")
+    return evidence
 
 
 def flatten_surface_evidence(feature, model=None):
@@ -4971,6 +5150,35 @@ def extrude_surface(
         return _feature_after_legacy_insert(model, before_last, result, "Extruded Surface feature")
     finally:
         model.ClearSelection2(True)
+
+
+def revolve_coaxial_cylinder_transition(model, plane, start, end, start_radius, end_radius):
+    """Create a native G2 transition along a sketch plane's X axis (lengths in metres).
+
+    The meridian matches both radii with zero first and second radial
+    derivatives at the ends. The endpoint cylinders must share this axis.
+    """
+    start, end = float(start), float(end)
+    if not (math.isfinite(start) and math.isfinite(end) and start < end):
+        raise ValueError("transition stations must be finite and increasing")
+    start_radius = _positive_finite("start_radius", start_radius)
+    end_radius = _positive_finite("end_radius", end_radius)
+    scale = _positive_finite(
+        "document unit conversion", get_com_member(model.GetUserUnit(0), "GetConversionFactor"),
+    )
+    with sketch(model, plane) as profile:
+        axis = sketch_line(model, start, 0.0, end, 0.0)
+        set_sketch_construction(axis, True)
+        if start_radius == end_radius:
+            sketch_line(model, start, start_radius, end, end_radius)
+        else:
+            axial = f"({start * scale:.16g})+{(end - start) * scale:.16g}*t"
+            radial = (
+                f"{start_radius * scale:.16g}+({(end_radius - start_radius) * scale:.16g})"
+                "*t^3*(10-15*t+6*t^2)"
+            )
+            sketch_equation_curve(model, axial, radial, 0, 1, lock_start=True, lock_end=True)
+    return revolve_surface(model, profile, math.tau)
 
 
 def revolve_surface(model, sketch_name, angle_rad, *, reverse_direction=False, revolve_type=0):
@@ -5482,13 +5690,28 @@ def intersect_bodies(
     return {"feature": feature, "preview_regions": regions, "included_indices": tuple(sorted(included))}
 
 
+def preview_split_bodies(model, cutting_tools):
+    """Return temporary Split bodies without committing a feature or saving parts."""
+    tools = _as_tuple(cutting_tools)
+    if not tools:
+        raise ValueError("at least one cutting tool is required for Split")
+    model.ClearSelection2(True)
+    try:
+        for index, tool in enumerate(tools):
+            if not _select_com_object(tool, append=index > 0, mark=0):
+                raise RuntimeError(f"failed to select Split cutting tool {index}")
+        return _as_tuple(get_com_member(model.FeatureManager, "PreSplitBody2"))
+    finally:
+        model.ClearSelection2(True)
+
+
 def split_bodies(
-    model, cutting_tools, *, save_paths, override_template_name="",
+    model, cutting_tools, *, save_paths=None, override_template_name="",
 ):
-    """Blocked public Split entry: SW2025 still opens an interactive Save As dialog."""
-    raise RuntimeError(
-        "split_bodies is blocked for unattended use: SW2025 PostSplitBody2 "
-        "opens an interactive Save As dialog even when all save paths are supplied"
+    """Split a named part into bodies retained in that part, without exporting."""
+    return _commit_split_bodies(
+        model, cutting_tools, consume_cut=False, save_paths=save_paths,
+        override_template_name=override_template_name,
     )
 
 
@@ -5497,17 +5720,37 @@ def _split_bodies_experimental(
     override_template_name="", allow_modal=False,
 ):
     """Supervised-only Split candidate that may open SolidWorks Save As dialogs."""
-    if allow_modal is not True:
-        raise RuntimeError(
-            "experimental Split is modal and disabled; pass allow_modal=True only "
-            "during an attended diagnostic run"
-        )
-    if os.environ.get("SW_RUN_INTERACTIVE_SPLIT_DIAGNOSTIC") != "1":
-        raise RuntimeError(
-            "experimental Split is modal and disabled; set "
-            "SW_RUN_INTERACTIVE_SPLIT_DIAGNOSTIC=1 only during an attended "
-            "diagnostic run"
-        )
+    return _commit_split_bodies(
+        model, cutting_tools, consume_cut=consume_cut, save_paths=save_paths,
+        override_template_name=override_template_name,
+        experimental=True, allow_modal=allow_modal,
+    )
+
+
+def _commit_split_bodies(
+    model, cutting_tools, *, consume_cut, save_paths, override_template_name,
+    experimental=False, allow_modal=False,
+):
+    if experimental:
+        if allow_modal is not True:
+            raise RuntimeError(
+                "experimental Split is modal and disabled; pass allow_modal=True only "
+                "during an attended diagnostic run"
+            )
+        if os.environ.get("SW_RUN_INTERACTIVE_SPLIT_DIAGNOSTIC") != "1":
+            raise RuntimeError(
+                "experimental Split is modal and disabled; set "
+                "SW_RUN_INTERACTIVE_SPLIT_DIAGNOSTIC=1 only during an attended diagnostic run"
+            )
+    requested_paths = None if save_paths is None else tuple(str(path) for path in _as_tuple(save_paths))
+    if not experimental:
+        if consume_cut or any(requested_paths or ()) or override_template_name:
+            raise RuntimeError(
+                "Split with child files or template overrides is disabled for unattended use "
+                "because it can open an interactive Save As dialog"
+            )
+        if not str(_safe_com_member(model, "GetPathName") or "").strip():
+            raise RuntimeError("unattended Split requires a part already saved to a native file")
     tools = _as_tuple(cutting_tools)
     if not tools:
         raise ValueError("at least one cutting tool is required for Split")
@@ -5522,9 +5765,7 @@ def _split_bodies_experimental(
         if len(preview_bodies) < 2:
             raise RuntimeError(f"Split preview returned {len(preview_bodies)} bodies")
         model.ClearSelection2(True)
-        paths = tuple(str(path) for path in _as_tuple(save_paths)) if save_paths is not None else tuple(
-            "" for _ in preview_bodies
-        )
+        paths = requested_paths if requested_paths is not None else ("",) * len(preview_bodies)
         if len(paths) != len(preview_bodies):
             raise ValueError("save_paths must match the Split preview body count")
         body_array = _dispatch_array(preview_bodies)
@@ -5532,12 +5773,12 @@ def _split_bodies_experimental(
             pythoncom.VT_ARRAY | pythoncom.VT_DISPATCH,
             tuple(None for _ in preview_bodies),
         )
-        save_paths = VARIANT(
+        path_array = VARIANT(
             pythoncom.VT_ARRAY | pythoncom.VT_BSTR,
             paths,
         )
         result = model.FeatureManager.PostSplitBody2(
-            body_array, bool(consume_cut), origins, save_paths,
+            body_array, bool(consume_cut), origins, path_array,
             str(override_template_name),
         )
     finally:
@@ -5547,13 +5788,22 @@ def _split_bodies_experimental(
         feature = _safe_com_member(model.FeatureManager, "GetLastFeatureAdded")
     if feature is None:
         feature = _last_model_feature(model)
-    if feature is None or _feature_key(feature) == _feature_key(before_last):
+    if (feature is None or _feature_key(feature) == _feature_key(before_last)
+            or (not experimental and _safe_com_member(feature, "GetTypeName2") != "Split")):
         raise RuntimeError("SolidWorks did not create the Split feature")
     return {"feature": feature, "preview_bodies": preview_bodies}
 
 
-def loft_feature(model, section_sketch_names, cut=False, merge=True):
-    """Create a native loft from ordered sketch sections selected with mark 1."""
+def loft_feature(model, section_sketch_names, cut=False, merge=True, direction=None):
+    """Create a native loft from ordered sketch sections selected with mark 1.
+
+    Args:
+        model: IModelDoc2
+        section_sketch_names: 草图名称列表
+        cut: 布尔值，是否切割
+        merge: 布尔值，是否合并
+        direction: 方向向量 [x, y, z]，默认 None 使用当前方向
+    """
     model.ClearSelection2(True)
     for index, name in enumerate(section_sketch_names):
         feature = _safe_com_member(model, "FeatureByName", name)
@@ -5567,10 +5817,13 @@ def loft_feature(model, section_sketch_names, cut=False, merge=True):
             False, False, False, 1.0, 0, 0,
             False, 0.0, 0.0, 0, True, True,
         )
+    # 设置方向向量
+    if direction is None:
+        direction = [0.0, 0.0, 1.0]
     return manager.InsertProtrusionBlend(
         False, False, False, 1.0, 0, 0,
-        0.0, 0.0, False, False,
-        False, 0.0, 0.0, 0,
+        direction[0], direction[1], False, False,
+        False, direction[0], direction[1], 0,
         bool(merge), True, True,
     )
 
@@ -5746,6 +5999,37 @@ def loft_feature_advanced(
     return feature
 
 
+def _parallel_boundary_profiles(faces):
+    if len(faces) != 2:
+        return False
+    if any(not _safe_com_member(_safe_com_member(face, "GetSurface"), "IsPlane")
+           or _safe_com_member(face, "GetLoopCount") != 1 for face in faces):
+        return False
+    first, second = (planar_face_geometry(face) for face in faces)
+    normal = first["normal"]
+    alignment = sum(a * b for a, b in zip(normal, second["normal"]))
+    origins = [get_com_member(get_com_member(face, "GetSurface"), "GetClosestPointOn", 0., 0., 0.)[:3]
+               for face in faces]
+    separation = sum(n * (a - b) for n, a, b in zip(normal, *origins))
+    return abs(abs(alignment) - 1.0) < 1e-8 and abs(separation) > 1e-8
+
+
+def _boundary_planar_sheet_faces(model, features, points):
+    if any(_safe_com_member(feature, "GetTypeName2") != "PlanarSurface" for feature in features):
+        raise ValueError("Boundary surface profile points require planar surface features")
+    bodies = {body.Name: body for body in _as_tuple(get_com_member(model, "GetBodies2", 1, False))}
+    faces = []
+    for feature, point in zip(features, points):
+        body = bodies.get(feature.Name)
+        candidates = _as_tuple(get_com_member(body, "GetFaces")) if body is not None else ()
+        if len(candidates) != 1 or math.dist(
+            get_com_member(candidates[0], "GetClosestPointOn", *point)[:3], point,
+        ) > 1e-7:
+            raise ValueError(f"Boundary profile point must lie on {feature.Name!r}")
+        faces.append(candidates[0])
+    return faces
+
+
 def boundary_feature(
     model, direction1_curves, direction2_curves=(), *,
     feature_type=1, wants_solid=True, merge=True,
@@ -5757,7 +6041,7 @@ def boundary_feature(
     cap_ends=False, end_thickness=0.0,
     auto_fillet=False, fillet_radius=0.0,
     force_nonrational=True, create_solid=None,
-    allow_experimental=False, use_legacy=False,
+    allow_experimental=False, use_legacy=False, profile_points=None,
 ):
     """Create a native Boundary base/boss/surface/cut with ``InsertNetBlend2``.
 
@@ -5766,7 +6050,9 @@ def boundary_feature(
     ``tangency_type``, ``draft_angle``, ``tangent_length`` and ``apply_all``.
     Standard sketch curves, faces and edges use the documented selection marks
     ``8192*(index+1)+1/2`` for solid boundary features and marks 1/2 for a
-    boundary surface.
+    boundary surface. For two planar sheet profiles, provide the planar
+    surface features and model-space XYZ coordinates in `profile_points`.
+    Boundary boss and cut accept two parallel single-loop planar faces.
     """
     d1 = tuple(_feature_object(model, item) for item in _as_tuple(direction1_curves))
     d2 = tuple(_feature_object(model, item) for item in _as_tuple(direction2_curves))
@@ -5842,10 +6128,27 @@ def boundary_feature(
     call_wall_type = wall_type if thin else -1
     call_end_thickness = cap_thickness if bool(cap_ends) else -1.0
     call_fillet_radius = corner_radius if bool(auto_fillet) else -1.0
+    profile_faces = d1
+    if profile_points is not None:
+        profile_points = tuple(tuple(float(value) for value in point) for point in profile_points)
+        if (kind != 2 or len(d1) != 2 or d2 or len(profile_points) != 2
+                or any(len(point) != 3 or not all(math.isfinite(value) for value in point)
+                       for point in profile_points)):
+            raise ValueError("Boundary profile_points requires two planar sheets and two finite XYZ points")
+        profile_faces = _boundary_planar_sheet_faces(model, d1, profile_points)
 
-    if not bool(allow_experimental) or os.environ.get(
+    planar_profiles = (
+        kind in (1, 2, 3) and (kind != 2 or profile_points is not None)
+        and not d2 and not use_legacy and not thin and not cap_ends and not auto_fillet
+        and not any(closed) and not any(trims) and influence == (32, 32)
+        and direction1_data is None and direction2_data is None and force_nonrational
+        and merge and (not wants_solid if kind == 2 else wants_solid and create_solid)
+        and _parallel_boundary_profiles(profile_faces)
+    )
+
+    if not planar_profiles and (not bool(allow_experimental) or os.environ.get(
         "SW_RUN_INTERACTIVE_BOUNDARY_DIAGNOSTIC"
-    ) != "1":
+    ) != "1"):
         raise RuntimeError(
             "boundary feature creation is disabled because the SW2025 "
             "InsertNetBlend path can terminate SolidWorks; diagnostic use "
@@ -5856,14 +6159,20 @@ def boundary_feature(
     manager = _typed_sldworks_feature_manager(model.FeatureManager)
     short = int
     model.ClearSelection2(True)
+    before_last = _feature_key(_last_model_feature(model))
     try:
         for direction, curves in enumerate((d1, d2)):
             for index, curve in enumerate(curves):
-                mark = direction + 1 if kind == 2 else 8192 * (index + 1) + direction + 1
+                mark = (direction + 1 if kind == 2 and profile_points is None
+                        else 8192 * (index + 1) + direction + 1)
                 append = bool(direction or index)
-                if not _select_boundary_entity(
-                    model, curve, append=append, mark=mark,
-                ):
+                if profile_points is None:
+                    selected = _select_boundary_entity(model, curve, append=append, mark=mark)
+                else:
+                    selected = model.Extension.SelectByID2(
+                        curve.Name, "SURFACEBODY", *profile_points[index], append, mark, _empty_callout(), 0,
+                    )
+                if not selected:
                     raise RuntimeError(
                         f"failed to select boundary direction {direction + 1} curve {index}"
                     )
@@ -5886,9 +6195,14 @@ def boundary_feature(
                 )
                 for index in range(1, count + 1)
             ]
+        if planar_profiles:
+            profile_type = 75 if profile_points is not None else 2
+            if selection_evidence != [(profile_type, 8193), (profile_type, 16385)]:
+                raise RuntimeError(f"Boundary did not select the two planar profiles: {selection_evidence}")
+        allowed_types = (75,) if profile_points is not None else (1, 2, 10)
         unsupported_types = sorted({
             object_type for object_type, _mark in selection_evidence
-            if object_type not in (1, 2, 10)
+            if object_type not in allowed_types
         })
         if unsupported_types:
             raise RuntimeError(
@@ -5936,6 +6250,14 @@ def boundary_feature(
             # Preserve the original creation error instead of masking it with
             # a second COM failure during best-effort selection cleanup.
             pass
+    if planar_profiles:
+        if feature is None:
+            feature = _last_model_feature(model)
+        expected_type = "NetBlendCut" if kind == 3 else "NetBlend"
+        if (_feature_key(feature) == before_last
+                or _safe_com_member(feature, "GetTypeName2") != expected_type
+                or _safe_com_member(feature, "GetErrorCode") != 0):
+            feature = None
     if feature is None:
         raise RuntimeError(
             "SolidWorks did not create the boundary feature; "
@@ -5956,7 +6278,7 @@ def boundary_surface(model, direction1_curves, direction2_curves=(), **kwargs):
     """Create a native Boundary Surface feature."""
     kwargs.setdefault("feature_type", 2)
     kwargs.setdefault("wants_solid", False)
-    kwargs.setdefault("merge", False)
+    kwargs.setdefault("merge", kwargs.get("profile_points") is not None)
     kwargs.setdefault("create_solid", False)
     return boundary_feature(model, direction1_curves, direction2_curves, **kwargs)
 

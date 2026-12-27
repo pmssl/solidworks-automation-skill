@@ -398,6 +398,74 @@ def boundary_surface_case(sw):
             discard(sw, title)
 
 
+def _parallel_profile_case(sw, mode):
+    model = new_document(sw, "part")
+    title = get_com_member(model, "GetTitle")
+    try:
+        if mode in ("surface", "surface_solid"):
+            offset = sw_part.offset_plane(model, "Front Plane", .020)
+            sheets = []
+            for plane in ("Front Plane", offset.Name):
+                with sw_part.sketch(model, plane) as profile:
+                    sw_part.sketch_circle(model, 0, 0, .010)
+                sheets.append(sw_part.planar_surface_from_sketch(model, profile))
+            feature = sw_part.boundary_surface(
+                model, sheets, profile_points=((0, 0, 0), (0, 0, .020)),
+                create_solid=mode == "surface_solid",
+            )
+            expected_volume = 0.0 if mode == "surface" else 2000 * math.pi
+        elif mode == "boss":
+            offset = sw_part.offset_plane(model, "Front Plane", .030)
+            for plane in ("Front Plane", offset.Name):
+                with sw_part.sketch(model, plane) as profile:
+                    sw_part.sketch_circle(model, 0, 0, .010)
+                sw_part.extrude_boss_midplane(model, profile, .005, merge=False)
+            assert len(get_com_member(model, "GetBodies2", 0, False)) == 2
+            caps = tuple(sw_part.find_planar_faces(model, center=(0, 0, z), tolerance=1e-8)[0]
+                         for z in (.0025, .0275))
+            feature = sw_part.boundary_boss(model, caps)
+            expected_volume = 3500 * math.pi
+        else:
+            with sw_part.sketch(model, "Front Plane") as profile:
+                sw_part.sketch_rectangle(model, 0, 0, .040, .040)
+            sw_part.extrude_boss_midplane(model, profile, .030)
+            for sign in (1, -1):
+                plane = sw_part.offset_plane(model, "Front Plane", .015, reverse_direction=sign < 0)
+                with sw_part.sketch(model, plane.Name) as profile:
+                    sw_part.sketch_circle(model, 0, 0, .005)
+                assert sw_part.extrude_cut(model, profile, .005, reverse_direction=sign < 0)
+            body, = get_com_member(model, "GetBodies2", 0, False)
+            assert math.isclose(body_volume_mm3(body), 48000 - 250 * math.pi, abs_tol=.001)
+            floors = tuple(sw_part.find_planar_faces(
+                model, center=(0, 0, z), area=math.pi * .005**2, tolerance=1e-8,
+            )[0] for z in (-.010, .010))
+            feature = sw_part.boundary_feature(model, floors, feature_type=3)
+            expected_volume = 48000 - 750 * math.pi
+        assert model.ForceRebuild3(False) and get_com_member(feature, "GetErrorCode") == 0
+        expected_type = "NetBlendCut" if mode == "cut" else "NetBlend"
+        assert get_com_member(feature, "GetTypeName2") == expected_type
+        solids = get_com_member(model, "GetBodies2", 0, False) or ()
+        surfaces = get_com_member(model, "GetBodies2", 1, False) or ()
+        volume = sum(body_volume_mm3(body) for body in solids)
+        areas = sorted(sum(get_com_member(face, "GetArea") * 1e6
+                           for face in get_com_member(body, "GetFaces")) for body in surfaces)
+        assert len(solids) == (0 if mode == "surface" else 1)
+        assert math.isclose(volume, expected_volume, abs_tol=.001), volume
+        if mode == "surface":
+            assert len(areas) == 3 and abs(areas[-1] - 400 * math.pi) < .1, areas
+        else:
+            assert not areas, areas
+        definition = get_com_member(feature, "GetDefinition")
+        assert definition.AccessSelections(model, create_empty_dispatch_variant())
+        try:
+            assert tuple(get_com_member(definition, "GetCurvesCount", i) for i in (0, 1)) == (2, 0)
+        finally:
+            definition.ReleaseSelectionAccess()
+        return {"mode": mode, "feature_type": expected_type, "volume_mm3": volume, "areas_mm2": areas}
+    finally:
+        sw.QuitDoc(title)
+
+
 def main():
     sw, original = connect_solidworks(wait_seconds=1)
     original_title = str(get_com_member(original, "GetTitle")) if original else None
@@ -410,11 +478,14 @@ def main():
             results = {"boundary_boss": boundary_boss_case(sw)}
         elif "--surface-only" in sys.argv:
             results = {"boundary_surface": boundary_surface_case(sw)}
-        else:
+        elif "--experimental" in sys.argv:
             results = {
                 "boundary_boss": boundary_boss_case(sw),
                 "boundary_surface": boundary_surface_case(sw),
             }
+        else:
+            results = {mode: _parallel_profile_case(sw, mode)
+                       for mode in ("surface", "surface_solid", "boss", "cut")}
         print(json.dumps({"status": "ok", **results}, ensure_ascii=False))
     finally:
         target = _latest_title or original_title

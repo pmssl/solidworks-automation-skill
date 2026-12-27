@@ -15,7 +15,7 @@ from .sw_native_parametric import NativeParametric, SketchSession, _com_get, _do
 SESSION_DIR = Path(__file__).resolve().parents[1] / ".runtime" / "solidworks-sessions"
 SKETCH_ACTIONS = (
     "rectangle", "rectangle_pair", "line", "corner_rectangle", "circle", "arc",
-    "polygon", "straight_slot", "spline", "geometry", "dimension", "relation",
+    "polygon", "straight_slot", "spline", "geometry", "dimension", "radial_dimension", "relation",
     "auto_define", "status", "sketch_plane", "finish", "extrude", "revolve", "sweep", "loft",
 )
 ACTIONS = ("document", "new_part", "begin", "offset_plane", "model_state", "measure_geometry", "save_part",

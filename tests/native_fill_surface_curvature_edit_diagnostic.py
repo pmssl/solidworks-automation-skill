@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -10,7 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from native_fill_surface_continuity_live_smoke import (
+    _compare_window_seam,
     _cylinder_boundary,
+    _cylinder_edge_samples,
     _definition_boundaries,
 )
 from scripts import sw_part
@@ -19,7 +22,9 @@ from scripts.sw_connect import (
     create_empty_dispatch_variant,
     get_com_member,
     new_document,
+    open_document,
 )
+from tests.native_split_persistence_live_smoke import connect_by_pid
 
 
 def _read_controls(feature, model):
@@ -39,12 +44,67 @@ def _read_controls(feature, model):
     return controls
 
 
+def inspect_cylinder_fixture(path, process_id):
+    """Read a saved cylindrical-window Fill Surface twice without writing the part."""
+    sw = connect_by_pid(process_id)
+    if get_com_member(sw, "GetDocumentCount"):
+        raise RuntimeError("Fixture inspection requires an empty diagnostic session")
+    runs = []
+    for _ in range(2):
+        model = open_document(sw, str(path), read_only=True, silent=True, raise_on_error=True)
+        title = get_com_member(model, "GetTitle")
+        try:
+            fills = []
+            feature = get_com_member(model, "FirstFeature")
+            while feature is not None:
+                if get_com_member(feature, "GetTypeName2") == "FillRefSurface":
+                    fills.append(feature)
+                feature = get_com_member(feature, "GetNextFeature")
+            if len(fills) != 1:
+                raise RuntimeError(f"Expected one native Fill Surface feature, found {len(fills)}")
+            (feature,) = fills
+            if not model.ForceRebuild3(False) or get_com_member(feature, "GetErrorCode") != 0:
+                raise RuntimeError("Native Fill Surface failed to rebuild")
+            data = get_com_member(feature, "GetDefinition")
+            if not data.AccessSelections(model, create_empty_dispatch_variant()):
+                raise RuntimeError("Could not access the fixture's Fill Surface boundary")
+            try:
+                (edge,) = _definition_boundaries(data)
+                (support,) = [face for face in get_com_member(edge, "GetTwoAdjacentFaces2") if face is not None]
+                samples = _cylinder_edge_samples(edge, support)
+                control = int(get_com_member(data, "GetCurvatureControl", edge))
+                resolution = int(get_com_member(data, "ResolutionControl"))
+            finally:
+                data.ReleaseSelectionAccess()
+            (patch,) = get_com_member(feature, "GetFaces")
+            runs.append({
+                "feature": get_com_member(feature, "Name"),
+                "control": control,
+                "resolution": resolution,
+                "patch_area_mm2": get_com_member(patch, "GetArea") * 1e6,
+                "seam": _compare_window_seam(patch, samples),
+            })
+        finally:
+            sw.QuitDoc(title)
+    print(json.dumps({"fixture": str(path), "runs": runs}, ensure_ascii=False, indent=2))
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--inspect-fixture", type=Path)
+    parser.add_argument("--process-id", type=int)
+    args = parser.parse_args()
+    if args.inspect_fixture is not None:
+        if args.process_id is None:
+            parser.error("--inspect-fixture requires --process-id")
+        inspect_cylinder_fixture(args.inspect_fixture.resolve(strict=True), args.process_id)
+        return
+    if args.process_id is not None:
+        parser.error("--process-id requires --inspect-fixture")
     sw, original = connect_solidworks(wait_seconds=1)
     original_title = str(get_com_member(original, "GetTitle")) if original else None
     model = new_document(sw, "part")
     title = str(get_com_member(model, "GetTitle"))
-    completed = False
     try:
         with sw_part.sketch(model, "Front Plane") as sketch_name:
             sw_part.sketch_circle(model, 0.0, 0.0, .020)
@@ -110,28 +170,10 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         if result["status"] != "ok":
             raise RuntimeError(f"curvature edit did not round-trip: {result}")
-        completed = True
     finally:
-        if completed:
-            if original_title and original_title != title:
-                try:
-                    sw.QuitDoc(original_title)
-                except Exception:
-                    pass
-            try:
-                sw.ActivateDoc2(title, False, 0)
-            except Exception:
-                pass
-        else:
-            try:
-                sw.QuitDoc(title)
-            except Exception:
-                pass
-            if original_title:
-                try:
-                    sw.ActivateDoc2(original_title, False, 0)
-                except Exception:
-                    pass
+        sw.QuitDoc(title)
+        if original_title:
+            sw.ActivateDoc2(original_title, False, 0)
 
 
 if __name__ == "__main__":

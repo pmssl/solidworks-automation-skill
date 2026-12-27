@@ -3,6 +3,7 @@
   "verified_versions": {
     "solidworks": [
       "2024",
+      "2025",
       "2026"
     ]
   },
@@ -16,6 +17,7 @@
       ],
       "verified_versions": [
         "2024",
+        "2025",
         "2026"
       ],
       "dependencies": [
@@ -31,9 +33,12 @@
         "SW2025 已真机验证原生直纹曲面的切向、法向、锥化向量、垂直向量和 Sweep 五种模式；创建值 0–4 与 FeatureData 枚举 1–5 不同，锥化/垂直模式必须使用强类型方向引用，Sweep 才使用数值向量",
         "SW2025 已真机验证原生放样曲面的弯曲 3D 导引线、弯曲中心线及起止方向轴约束；BlendRefSurface 保留父依赖且几何变化明确，但 GetDefinition 返回空，不能伪报 ILoftFeatureData 回读",
         "SW2025 已真机验证原生扫描曲面的导引线和 90° 常量扭转，FeatureData 回读 guide 数量、扭转类型/角度及真实面积变化；官方不允许的 guide+双向/常量扭转组合会提前阻断",
+        "SW2025 SP0 已真机验证同一轮廓草图内的嵌套或分离闭环可由单个原生 Sweep 生成一个空心实体或多个分离实体。沿路径选择不同草图时，InsertProtrusionSwept 和 CreateDefinition 创建的 Sweep 均只保留最后选择的截面，独立多截面仍待验收",
         "SW2025 已真机验证原生 Extend Surface 的同曲面/线性类型及按距离、到点、到实体面三种终止条件；到面仅接受实体面，FeatureData Type 映射为 0=Linear、1=Same Surface",
-        "SW2025 已真机验证原生 Flatten Surface 的曲面面、锚点和精度；270°圆柱片展开面积误差约0.00116%，高级 relief/map/guide edge 仍需独立回归",
+        "SW2025 SP0 已真机验证原生 Flatten Surface 的面、顶点锚点和精度。270°圆柱片通过精度 3 → 8 → 3 原位编辑、重建与面积回读。90°圆柱片通过映射、释放切口及两处不同圆弧锚点的保存重开回归。球面片通过旧版 InsertFlattenSurface 验证导引引用和展开结果，导引选项与映射、撕裂创建选项互斥",
         "SW2025 已真机验证原生凸台与切除的到下一面、到指定基准面、距实体面偏移、双向定深加到指定面及双向指定面加距面偏移；回读 FeatureData 终止条件、重建和实体体积",
+        "SW2025 SP0 已验证双平行单环平面轮廓的原生边界曲面、曲面成实体、凸台和切除。InsertNetBlend2 空返回时核对新增特征类型与错误码，重建后检查两个 D1 引用及面积或体积。草图线网仍处于实验门禁内",
+        "SW2025 SP0 已真机验证 Split 的单体单工具与双体双工具预览，及已保存零件上的双体双工具分割提交。结果六个实体保留在原零件，连续两次保存重开和重建后回读原生 Split、切割位置及体积。子件导出仍处于实验门禁内",
         "复杂曲面、模具和高级拓扑引用不属于无人值守能力"
       ],
       "allowed_modes": [
@@ -50,6 +55,7 @@
       ],
       "verified_versions": [
         "2024",
+        "2025",
         "2026"
       ],
       "dependencies": [
@@ -58,7 +64,8 @@
         "comtypes"
       ],
       "limitations": [
-        "每个孔槽必须有规格、数量和定位证据；SW2026 SP1.1 已验证三中间控制点可变半径、face/full-round/setback、平面—圆柱面 G2 组合和 C2/C4 宽度-宽度倒角；保持线圆角已排除单纯 Python 封送问题：Python、C# PIA、SWBasic 和原生 C++ 交叉验证后，SW2026 SP1.1 的精确 ISetHoldLines 路径仍为宿主侧 blocked；已验证螺纹范围是 ISO 公制内螺纹底孔 + Metric Tap Thread，Hole Wizard、外螺纹、英制/管螺纹和攻丝工艺细节仍需人工复核"
+        "每个孔槽必须有规格、数量和定位证据；SW2026 SP1.1 已验证三中间控制点可变半径、face/full-round/setback、平面—圆柱面 G2 组合和 C2/C4 宽度-宽度倒角；保持线圆角已排除单纯 Python 封送问题：Python、C# PIA、SWBasic 和原生 C++ 交叉验证后，SW2026 SP1.1 的精确 ISetHoldLines 路径仍为宿主侧 blocked；已验证螺纹范围是 ISO 公制内螺纹底孔 + Metric Tap Thread，Hole Wizard、外螺纹、英制/管螺纹和攻丝工艺细节仍需人工复核",
+        "SW2025 SP0 支架验证基于原生切除的双 Ø10 贯通、Ø20 深 2 沉孔、Ø22 贯通与前角 R14。"
       ],
       "allowed_modes": [
         "interactive",
@@ -74,6 +81,7 @@
       ],
       "verified_versions": [
         "2024",
+        "2025",
         "2026"
       ],
       "dependencies": [
@@ -81,7 +89,8 @@
         "pywin32"
       ],
       "limitations": [
-        "必须提供准确尺寸名；批量配置族已支持尺寸、属性和特征抑制，但仍须逐配置回读几何"
+        "必须提供准确尺寸名；批量配置族已支持尺寸、属性和特征抑制，但仍须逐配置回读几何",
+        "SW2025 已验证二维草图显式 Ø/R 驱动尺寸及名称回读。可使用返回的参数名修改实体孔径或柱径，并用几何和体积复核"
       ],
       "allowed_modes": [
         "interactive",
@@ -98,6 +107,7 @@
       ],
       "verified_versions": [
         "2024",
+        "2025",
         "2026"
       ],
       "dependencies": [
@@ -139,6 +149,7 @@
         "solidworks-com"
       ],
       "verified_versions": [
+        "2025",
         "2026"
       ],
       "dependencies": [
@@ -152,7 +163,7 @@
         "SW2025 已真机验证配置备注、说明、备用名称、BOM 显示开关和 SuppressNewFeatures 行为；默认配置 Ø10 贯穿切除体积 47057.522204 mm³，抑制新特征配置保持 48000 mm³；BOMPartNoSource 在动态及强类型 property-put 均无法可靠写入，因此只读",
         "SW2025 已真机验证逐配置 ForceRebuild3、NeedsRebuild、顶层特征错误、实体数量、体积与包络审计；80×50 mm 三配置的 12/6/20 mm 深度和 48000/24000/80000 mm³ 体积一致，且恢复原活动配置、不保存文件",
         "SW2025 已真机验证 IConfiguration.GetParameters 只读参数矩阵，并以真实尺寸和 B-Rep 深度交叉核对；无设计表时官方说明输出可能不准确，IConfiguration.SetParameters 与 IConfigurationManager.SetConfigurationParams 也未可靠回写，因此矩阵保持只读，写入继续使用已验证的尺寸和抑制 API",
-        "设计表创建/编辑仍未验证，不允许无人值守交付"
+        "SW2025 SP0 的 InsertFamilyTableOpen 曾返回活动设计表，后续 .xls 和 .xlsx 复测均卡在导入。InsertFamilyTableNew 实机两次收到 Excel Range.Activate 错误。既有设计表已通过 EditTable2(true) 修改单元格、应用配置属性并连续两次保存重开核对；内嵌和独立窗口编辑均能通过新增工作表行生成第 76 个设计表配置并保存重开；原生设计表创建已通过双次隔离实机诊断：旧版 IModelDoc 导入 .xls、保存重开，EditTable2(true) 重排表头并应用 13/22 mm 的默认和 Tall 配置；最终重开确认表内嵌及实体体积 15600/26400 mm³"
       ],
       "allowed_modes": [
         "interactive",
@@ -176,7 +187,9 @@
         "可选 SolidWorks"
       ],
       "limitations": [
-        "SolidWorks 2025 原生 COM 已真机验证平面曲面、加厚、等距、缝合、接触填充、法向直纹、Delete Face 全模式、Replace Face 和草图工具标准裁剪；高级连续性、约束曲线、互相裁剪和模具级曲面仍为 pilot",
+        "SolidWorks 2025 原生 COM 已真机验证平面曲面、加厚、等距、缝合、接触填充、法向直纹、Delete Face 全模式、Replace Face 和草图工具标准裁剪。高级连续性、约束曲线和模具级曲面仍为 pilot",
+        "SW2025 SP0 在安装样件上验证了互相裁剪的坐标移除模式，生成原生 TrimRefSurface，重建后回读 2 个工具和 3 个保留区域，分别验证曲面与实体结果",
+        "SW2025 SP0 已真机验证相切填充。曲率填充的圆柱和四边开口用例分别回读 0/1 与 0/4，脚本会报告曲率引用缺失以及已创建的特征名称",
         "G1/G2 只对拓扑共享边五点采样，平滑变截面可能因包络鼓包被阻断；Thicken 使用局部曲率九点采样和 50% 半径保守门禁，仍不证明全局无自交、Class-A、模具质量或可制造性"
       ],
       "allowed_modes": [
@@ -184,5 +197,10 @@
         "reviewed"
       ]
     }
-  ]
+  ],
+  "api_verification": {
+    "index": "references/api-verification.md",
+    "evidence": "references/api-evidence.json",
+    "scope": "分组版本表示至少有一个子场景的记录。逐入口覆盖和宿主 SP 以实测记录为准。"
+  }
 }

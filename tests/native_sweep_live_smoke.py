@@ -6,6 +6,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from pywintypes import com_error
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -108,5 +109,153 @@ def main() -> None:
                 pass
 
 
+def check_coplanar_contours() -> None:
+    sw, original = connect_solidworks(wait_seconds=1)
+    original_title = get_com_member(original, "GetTitle") if original else None
+    cases = (
+        ("nested", 0.0, (math.pi * (3**2 - 1**2) * 40,)),
+        ("separate", 0.010, (math.pi * 1**2 * 40, math.pi * 3**2 * 40)),
+    )
+    try:
+        for label, offset, expected_volumes in cases:
+            model = new_document(sw, "part")
+            title = get_com_member(model, "GetTitle")
+            try:
+                with sw_part.sketch(model, "Right Plane") as profile:
+                    sw_part.sketch_circle(model, 0, 0, 0.003)
+                    sw_part.sketch_circle(model, offset, 0, 0.001)
+                with sw_part.sketch(model, "Front Plane") as path:
+                    sw_part.sketch_line(model, 0, 0, 0.040, 0)
+                feature = sw_part.sweep_feature(model, profile, path)
+                if (feature is None or get_com_member(feature, "GetTypeName2") != "Sweep"
+                        or not model.ForceRebuild3(False)
+                        or int(get_com_member(feature, "GetErrorCode")) != 0):
+                    raise RuntimeError(f"{label} contours failed to create a native Sweep")
+                volumes = sorted(
+                    get_com_member(body, "GetMassProperties", 1.0)[3] * 1e9
+                    for body in (get_com_member(model, "GetBodies2", 0, False) or ())
+                )
+                if len(volumes) != len(expected_volumes) or any(
+                    abs(actual - expected) > 0.05
+                    for actual, expected in zip(volumes, expected_volumes)
+                ):
+                    raise RuntimeError(f"{label} contours produced unexpected volumes: {volumes}")
+                print(json.dumps({"contours": label, "volumes_mm3": volumes}))
+            finally:
+                sw.QuitDoc(title)
+    finally:
+        if original_title:
+            sw.ActivateDoc2(original_title, False, 0)
+
+
+def check_independent_profiles(*, mode="boss") -> None:
+    surface = mode in ("surface", "legacy-surface")
+    cut = mode in ("cut", "legacy-cut")
+    legacy = mode.startswith("legacy-")
+    # swFeatureNameID_e values in the SW2025 type library.
+    definition_id = {"boss": 17, "cut": 18, "surface": 62}[mode.removeprefix("legacy-")]
+    expected_type = {17: "Sweep", 18: "SweepCut", 62: "SweepRefSurface"}[definition_id]
+    sw, original = connect_solidworks(wait_seconds=1)
+    original_title = get_com_member(original, "GetTitle") if original else None
+    cases = (
+        ("single", (0,), "StartSection", 3, 40),
+        ("forward", (0, 1), "MidSection", 1, 20),
+        ("reverse", (1, 0), "StartSection", 3, 40),
+    )
+    if not legacy:
+        cases += (("array", (0,), None, None, None),)
+    try:
+        for case, order, expected_profile, radius_mm, length_mm in cases:
+            model = new_document(sw, "part")
+            title = get_com_member(model, "GetTitle")
+            try:
+                stock_volume = 0.0
+                if cut:
+                    with sw_part.sketch(model, "Front Plane") as stock:
+                        sw_part.sketch_rectangle(model, .020, 0, .060, .020)
+                    sw_part.extrude_boss_midplane(model, stock, .020)
+                    stock_body, = get_com_member(model, "GetBodies2", 0, False)
+                    stock_volume = get_com_member(stock_body, "GetMassProperties", 1.0)[3] * 1e9
+                    assert math.isclose(stock_volume, 24000, abs_tol=.001), stock_volume
+                offset = sw_part.offset_plane(model, "Right Plane", .020)
+                sections = []
+                for plane, radius, name in (("Right Plane", .003, "StartSection"),
+                                            (offset.Name, .001, "MidSection")):
+                    with sw_part.sketch(model, plane) as sketch:
+                        sw_part.sketch_circle(model, 0, 0, radius)
+                    section = model.FeatureByName(sketch)
+                    section.Name = name
+                    sections.append(section)
+                with sw_part.sketch(model, "Front Plane") as path:
+                    sw_part.sketch_line(model, 0, 0, .040, 0)
+                path_feature = model.FeatureByName(path)
+                path_feature.Name = "SweepPath"
+                model.ClearSelection2(True)
+                for index, section_index in enumerate(order):
+                    assert sw_part._select_com_object(sections[section_index], append=bool(index), mark=1)
+                assert sw_part._select_com_object(path_feature, append=True, mark=4)
+                assert model.SelectionManager.GetSelectedObjectCount2(1) == len(order)
+                manager = sw_part._typed_sldworks_feature_manager(model.FeatureManager)
+                if legacy and surface:
+                    feature = manager.InsertSweepSurface3(
+                        True, 0, False, False, 0, 0, 0, False, True,
+                        0.0, True, False, 0.0, 0,
+                    )
+                elif legacy and cut:
+                    feature = manager.InsertCutSwept5(
+                        False, False, 0, False, False, 0, 0,
+                        False, 0.0, 0.0, 0, 0, True, True,
+                        0.0, True, False, False, False, False, 0.0, 0,
+                    )
+                else:
+                    definition = manager.CreateDefinition(definition_id)
+                    data = sw_part._typed_sldworks_interface(definition, "ISweepFeatureData")
+                    if case == "array":
+                        try:
+                            data.Profile = sw_part._dispatch_array(sections)
+                        except com_error as error:
+                            if error.hresult != -2147352571:  # DISP_E_TYPEMISMATCH
+                                raise
+                            print(json.dumps({"case": case, "profile_array_hresult": error.hresult}))
+                        else:
+                            raise RuntimeError("SweepFeatureData accepted the profile array; verify its geometry")
+                        continue
+                    feature = manager.CreateFeature(data)
+                actual_type = get_com_member(feature, "GetTypeName2")
+                assert actual_type == expected_type, (case, expected_type, actual_type)
+                assert model.ForceRebuild3(False) and get_com_member(feature, "GetErrorCode") == 0
+                parents = {parent.Name for parent in get_com_member(feature, "GetParents")}
+                profile_parents = parents & {"StartSection", "MidSection"}
+                assert profile_parents == {expected_profile} and "SweepPath" in parents, parents
+                body, = get_com_member(model, "GetBodies2", 1 if surface else 0, False)
+                if surface:
+                    area = sum(get_com_member(face, "GetArea") for face in get_com_member(body, "GetFaces")) * 1e6
+                    assert math.isclose(area, 2 * math.pi * radius_mm * length_mm, abs_tol=.001), area
+                    geometry = {"area_mm2": area}
+                else:
+                    volume = get_com_member(body, "GetMassProperties", 1.0)[3] * 1e9
+                    swept_volume = stock_volume - volume if cut else volume
+                    assert math.isclose(swept_volume, math.pi * radius_mm**2 * length_mm, abs_tol=.001), swept_volume
+                    geometry = {"removed_mm3" if cut else "volume_mm3": swept_volume}
+                print(json.dumps({"case": case, "profile_parents": sorted(profile_parents), **geometry}))
+            finally:
+                sw.QuitDoc(title)
+    finally:
+        if original_title:
+            sw.ActivateDoc2(original_title, False, 0)
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--independent-profiles"]:
+        check_independent_profiles()
+    elif sys.argv[1:] == ["--surface-independent-profiles"]:
+        check_independent_profiles(mode="surface")
+    elif sys.argv[1:] == ["--legacy-surface-independent-profiles"]:
+        check_independent_profiles(mode="legacy-surface")
+    elif sys.argv[1:] == ["--cut-independent-profiles"]:
+        check_independent_profiles(mode="cut")
+    elif sys.argv[1:] == ["--legacy-cut-independent-profiles"]:
+        check_independent_profiles(mode="legacy-cut")
+    else:
+        main()
+        check_coplanar_contours()

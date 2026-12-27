@@ -17,6 +17,7 @@ class FakeVariant:
 
 
 class FakeDimension:
+    DrivenState = 2
     def __init__(self):
         self.values = {"默认": 0.01, "加工": 0.02}
         self.current = "默认"
@@ -277,3 +278,28 @@ def test_configuration_names_are_resolved_case_insensitively() -> None:
     assert result["configuration"] == "Machined"
     assert result["requested_configuration"] == "MACHINED"
     assert model.names.count("Machined") == 1
+
+
+def test_refuse_non_driving_and_non_finite_before_write():
+    import pytest
+    from unittest.mock import Mock
+    model = FakeModel()
+    model.dimension.SetSystemValue3 = Mock()
+    for value in (float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            document_data.update_dimension_mm(model, "D1@Boss-Extrude1", value)
+    model.dimension.DrivenState = 1
+    with pytest.raises(ValueError, match="驱动尺寸"):
+        document_data.update_dimension_mm(model, "D1@Boss-Extrude1", 5)
+    model.dimension.SetSystemValue3.assert_not_called()
+
+
+def test_success_status_without_actual_dimension_change_cannot_save(monkeypatch):
+    from unittest.mock import Mock
+    model = FakeModel()
+    save = Mock()
+    monkeypatch.setattr(document_data, "save_document", save)
+    model.dimension.SetSystemValue3 = Mock(return_value=0)
+    result = document_data.update_dimension_mm(model, "D1@Boss-Extrude1", 15, save=True)
+    assert not result["success"] and not result["readback_matches"]
+    save.assert_not_called()

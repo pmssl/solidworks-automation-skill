@@ -1,0 +1,695 @@
+{
+  "runs": [
+    {
+      "scenario": "offline",
+      "date_utc": "2026-12-26",
+      "collected": 363,
+      "failed": 0,
+      "called": {
+        "test_bracket_recovery.py": [
+          "sw_connect.get_com_member",
+          "sw_part_progress.run_build",
+          "sw_skill_session.write_state"
+        ],
+        "test_native_loft_advanced_live_lifecycle.py": [
+          "sw_connect.get_com_member"
+        ],
+        "test_native_parametric.py": [
+          "sw_connect.create_empty_dispatch_variant",
+          "sw_connect.get_com_member",
+          "sw_native_parametric.NativeParametric.arc",
+          "sw_native_parametric.NativeParametric.begin",
+          "sw_native_parametric.NativeParametric.body_count",
+          "sw_native_parametric.NativeParametric.circle",
+          "sw_native_parametric.NativeParametric.corner_rectangle",
+          "sw_native_parametric.NativeParametric.dimension",
+          "sw_native_parametric.NativeParametric.extrude",
+          "sw_native_parametric.NativeParametric.finish",
+          "sw_native_parametric.NativeParametric.geometry",
+          "sw_native_parametric.NativeParametric.line",
+          "sw_native_parametric.NativeParametric.loft",
+          "sw_native_parametric.NativeParametric.model_state",
+          "sw_native_parametric.NativeParametric.offset_plane",
+          "sw_native_parametric.NativeParametric.polygon",
+          "sw_native_parametric.NativeParametric.radial_dimension",
+          "sw_native_parametric.NativeParametric.rectangle",
+          "sw_native_parametric.NativeParametric.rectangle_pair",
+          "sw_native_parametric.NativeParametric.revolve",
+          "sw_native_parametric.NativeParametric.spline",
+          "sw_native_parametric.NativeParametric.status",
+          "sw_native_parametric.NativeParametric.straight_slot",
+          "sw_native_parametric.NativeParametric.sweep",
+          "sw_part.sketch_corner_rectangle",
+          "sw_part.sketch_line"
+        ],
+        "test_sw_batch_export.py": [
+          "sw_connect.get_com_member",
+          "sw_export.batch_export_formats",
+          "sw_export.export_to_step"
+        ],
+        "test_sw_connect_open_document.py": [
+          "sw_connect.open_document"
+        ],
+        "test_sw_connect_save_document.py": [
+          "sw_connect.create_empty_dispatch_variant",
+          "sw_connect.get_com_member",
+          "sw_connect.save_document"
+        ],
+        "test_sw_document_data.py": [
+          "sw_connect.get_com_member",
+          "sw_document_data.activate_configuration",
+          "sw_document_data.create_configuration",
+          "sw_document_data.inspect_configurations",
+          "sw_document_data.read_custom_property",
+          "sw_document_data.set_custom_properties",
+          "sw_document_data.update_dimension_mm"
+        ],
+        "test_sw_document_data_configuration_audit.py": [
+          "sw_connect.get_com_member",
+          "sw_document_data.activate_configuration",
+          "sw_document_data.audit_configuration_rebuilds"
+        ],
+        "test_sw_document_data_configuration_family.py": [
+          "sw_connect.get_com_member",
+          "sw_document_data.apply_configuration_family"
+        ],
+        "test_sw_document_data_configuration_lifecycle.py": [
+          "sw_connect.get_com_member",
+          "sw_document_data.activate_configuration",
+          "sw_document_data.configuration_hierarchy",
+          "sw_document_data.delete_configuration",
+          "sw_document_data.rename_configuration"
+        ],
+        "test_sw_document_data_configuration_parameters.py": [
+          "sw_connect.get_com_member",
+          "sw_document_data.read_configuration_parameters"
+        ],
+        "test_sw_document_data_configuration_properties.py": [
+          "sw_connect.get_com_member",
+          "sw_document_data.activate_configuration",
+          "sw_document_data.inspect_configuration_properties",
+          "sw_document_data.update_configuration_properties"
+        ],
+        "test_sw_document_data_derived_configurations.py": [
+          "sw_connect.get_com_member",
+          "sw_document_data.activate_configuration",
+          "sw_document_data.configuration_hierarchy",
+          "sw_document_data.create_derived_configuration"
+        ],
+        "test_sw_document_data_design_table.py": [
+          "sw_connect.get_com_member",
+          "sw_document_data.inspect_design_table"
+        ],
+        "test_sw_document_data_display_states.py": [
+          "sw_connect.get_com_member",
+          "sw_document_data.activate_display_state",
+          "sw_document_data.create_display_state",
+          "sw_document_data.delete_display_state",
+          "sw_document_data.inspect_display_states",
+          "sw_document_data.rename_display_state"
+        ],
+        "test_sw_document_data_feature_suppression.py": [
+          "sw_connect.get_com_member",
+          "sw_document_data.activate_configuration",
+          "sw_document_data.feature_suppression_states",
+          "sw_document_data.set_feature_suppression"
+        ],
+        "test_sw_entity_reference.py": [
+          "sw_entity_reference.SemanticEntityReference.to_dict",
+          "sw_entity_reference.geometry_signature",
+          "sw_entity_reference.reference_from_metadata",
+          "sw_entity_reference.resolve_semantic_reference"
+        ],
+        "test_sw_equations.py": [
+          "sw_connect.get_com_member",
+          "sw_equations.add_dimension_equation",
+          "sw_equations.add_equation",
+          "sw_equations.add_global_variable",
+          "sw_equations.equation_manager",
+          "sw_equations.equation_rows",
+          "sw_equations.evaluate_equations",
+          "sw_equations.global_variable_value"
+        ],
+        "test_sw_hole_features.py": [
+          "sw_hole_features.HoleFeatureEvidence.to_dict",
+          "sw_hole_features.create_blind_hole",
+          "sw_hole_features.create_counterbore_hole",
+          "sw_hole_features.create_countersink_hole",
+          "sw_hole_features.create_hole_pattern",
+          "sw_hole_features.create_semicircular_slot"
+        ],
+        "test_sw_part_3d_sketch.py": [
+          "sw_connect.get_com_member",
+          "sw_part.sketch_line_3d",
+          "sw_part.sketch_point_3d",
+          "sw_part.sketch_spline_3d",
+          "sw_part.start_3d_sketch"
+        ],
+        "test_sw_part_advanced_sketch.py": [
+          "sw_connect.get_com_member",
+          "sw_part.sketch_ellipse",
+          "sw_part.sketch_equation_curve",
+          "sw_part.sketch_parabola",
+          "sw_part.sketch_text"
+        ],
+        "test_sw_part_boundary.py": [
+          "sw_connect.get_com_member",
+          "sw_part.boundary_boss",
+          "sw_part.boundary_feature",
+          "sw_part.boundary_surface",
+          "sw_part.boundary_surface_command",
+          "sw_part.edge_geometry"
+        ],
+        "test_sw_part_combine.py": [
+          "sw_part.combine_bodies"
+        ],
+        "test_sw_part_cylindrical_faces.py": [
+          "sw_connect.get_com_member",
+          "sw_part.circular_edge_geometry",
+          "sw_part.conical_face_geometry",
+          "sw_part.cylindrical_face_geometry",
+          "sw_part.find_conical_faces",
+          "sw_part.find_cylindrical_faces",
+          "sw_part.reference_axis",
+          "sw_part.reference_axis_from_conical_face",
+          "sw_part.reference_axis_from_cylindrical_face",
+          "sw_part.reference_point_edge_center",
+          "sw_part.reference_points",
+          "sw_part.solid_faces"
+        ],
+        "test_sw_part_delete_face.py": [
+          "sw_connect.get_com_member",
+          "sw_part.delete_faces"
+        ],
+        "test_sw_part_dome.py": [
+          "sw_connect.get_com_member",
+          "sw_part.dome_feature",
+          "sw_part.dome_feature_evidence",
+          "sw_part.update_dome_feature"
+        ],
+        "test_sw_part_edge_features.py": [
+          "sw_connect.get_com_member",
+          "sw_part.chamfer",
+          "sw_part.edge_geometry",
+          "sw_part.fillet",
+          "sw_part.find_solid_edges",
+          "sw_part.solid_edges"
+        ],
+        "test_sw_part_extend_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.extend_surface",
+          "sw_part.extend_surface_distance",
+          "sw_part.extend_surface_evidence"
+        ],
+        "test_sw_part_extrude_ends.py": [
+          "sw_part.extrude_feature"
+        ],
+        "test_sw_part_extrude_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.extrude_surface"
+        ],
+        "test_sw_part_feature_dependencies.py": [
+          "sw_connect.get_com_member",
+          "sw_part.feature_dependency_graph"
+        ],
+        "test_sw_part_feature_folder.py": [
+          "sw_connect.get_com_member",
+          "sw_part.create_feature_folder"
+        ],
+        "test_sw_part_fill_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.fill_surface"
+        ],
+        "test_sw_part_flatten_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.flatten_surface",
+          "sw_part.flatten_surface_evidence",
+          "sw_part.set_flatten_surface_accuracy"
+        ],
+        "test_sw_part_flex.py": [
+          "sw_connect.get_com_member",
+          "sw_part.flex_feature",
+          "sw_part.flex_feature_evidence"
+        ],
+        "test_sw_part_hole_wizard.py": [
+          "sw_connect.get_com_member",
+          "sw_part.hole_wizard_simple",
+          "sw_part.select_com_object_at"
+        ],
+        "test_sw_part_indent.py": [
+          "sw_connect.get_com_member",
+          "sw_part.indent_feature",
+          "sw_part.indent_feature_evidence"
+        ],
+        "test_sw_part_intersect.py": [
+          "sw_connect.get_com_member",
+          "sw_part.intersect_bodies"
+        ],
+        "test_sw_part_knit_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.knit_surfaces"
+        ],
+        "test_sw_part_loft_guides.py": [
+          "sw_connect.get_com_member",
+          "sw_part.loft_boss_with_guides",
+          "sw_part.loft_cut_with_guides",
+          "sw_part.loft_feature_advanced"
+        ],
+        "test_sw_part_move_copy_body.py": [
+          "sw_part.move_copy_bodies"
+        ],
+        "test_sw_part_offset_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.offset_surface"
+        ],
+        "test_sw_part_patterns.py": [
+          "sw_connect.get_com_member",
+          "sw_part.circular_pattern_feature",
+          "sw_part.linear_pattern_feature",
+          "sw_part.mirror_feature_objects"
+        ],
+        "test_sw_part_profile_surfaces.py": [
+          "sw_connect.get_com_member",
+          "sw_part.loft_surface",
+          "sw_part.loft_surface_evidence",
+          "sw_part.revolve_surface",
+          "sw_part.sweep_surface",
+          "sw_part.sweep_surface_evidence"
+        ],
+        "test_sw_part_radiate_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.radiate_surface",
+          "sw_part.radiate_surface_evidence"
+        ],
+        "test_sw_part_reference_geometry.py": [
+          "sw_connect.get_com_member",
+          "sw_part.coordinate_system_numeric",
+          "sw_part.edge_geometry",
+          "sw_part.find_solid_vertices",
+          "sw_part.reference_axis",
+          "sw_part.reference_axis_from_planes",
+          "sw_part.reference_axis_from_point_and_plane",
+          "sw_part.reference_axis_from_straight_edge",
+          "sw_part.reference_axis_from_vertices",
+          "sw_part.reference_point_along_curve",
+          "sw_part.reference_point_face_center",
+          "sw_part.reference_point_face_vertex_projection",
+          "sw_part.reference_point_from_sketch_point",
+          "sw_part.reference_point_intersection",
+          "sw_part.reference_points",
+          "sw_part.solid_vertices",
+          "sw_part.vertex_geometry"
+        ],
+        "test_sw_part_reference_planes.py": [
+          "sw_connect.get_com_member",
+          "sw_part.constraint_reference_plane",
+          "sw_part.reference_midplane",
+          "sw_part.reference_plane_at_angle",
+          "sw_part.reference_plane_geometry",
+          "sw_part.reference_plane_normal_at_curve_location",
+          "sw_part.reference_plane_normal_to_curve",
+          "sw_part.reference_plane_parallel_through_point",
+          "sw_part.reference_plane_tangent_at_projected_point",
+          "sw_part.reference_plane_tangent_parallel",
+          "sw_part.reference_plane_through_three_vertices"
+        ],
+        "test_sw_part_reorder.py": [
+          "sw_connect.get_com_member",
+          "sw_part.reorder_feature_after"
+        ],
+        "test_sw_part_replace_face.py": [
+          "sw_connect.get_com_member",
+          "sw_part.replace_faces"
+        ],
+        "test_sw_part_revolve_axis.py": [
+          "sw_connect.get_com_member",
+          "sw_part.edge_geometry",
+          "sw_part.reference_axis_from_sketch_line",
+          "sw_part.revolve_feature_about_axis",
+          "sw_part.revolve_feature_about_edge",
+          "sw_part.revolve_feature_about_sketch_segment",
+          "sw_part.revolve_feature_blind_and_reference",
+          "sw_part.revolve_feature_midplane",
+          "sw_part.revolve_feature_to_reference",
+          "sw_part.revolve_feature_two_directions",
+          "sw_part.revolve_feature_two_directions_to_same_reference",
+          "sw_part.revolve_feature_two_references",
+          "sw_part.revolve_thin_feature"
+        ],
+        "test_sw_part_rib.py": [
+          "sw_connect.get_com_member",
+          "sw_part.rib_feature"
+        ],
+        "test_sw_part_rollback.py": [
+          "sw_connect.get_com_member",
+          "sw_part.rollback_to_end",
+          "sw_part.rollback_to_feature"
+        ],
+        "test_sw_part_ruled_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.ruled_surface_evidence",
+          "sw_part.ruled_surface_from_edges"
+        ],
+        "test_sw_part_safe_reorder.py": [
+          "sw_connect.get_com_member",
+          "sw_part.feature_dependency_path",
+          "sw_part.reorder_feature_after_safe"
+        ],
+        "test_sw_part_scale.py": [
+          "sw_connect.get_com_member",
+          "sw_part.scale_feature",
+          "sw_part.scale_feature_evidence"
+        ],
+        "test_sw_part_shell.py": [
+          "sw_connect.get_com_member",
+          "sw_part.find_planar_faces",
+          "sw_part.planar_face_geometry",
+          "sw_part.shell",
+          "sw_part.solid_faces"
+        ],
+        "test_sw_part_sketch_edit.py": [
+          "sw_connect.get_com_member",
+          "sw_part.delete_sketch_entities",
+          "sw_part.move_sketch_point",
+          "sw_part.set_sketch_construction"
+        ],
+        "test_sw_part_sketch_operations.py": [
+          "sw_connect.get_com_member",
+          "sw_part.circular_sketch_pattern",
+          "sw_part.linear_sketch_pattern",
+          "sw_part.sketch_circle",
+          "sw_part.sketch_convert_entities",
+          "sw_part.sketch_extend",
+          "sw_part.sketch_mirror_entities",
+          "sw_part.sketch_offset_entities",
+          "sw_part.sketch_trim"
+        ],
+        "test_sw_part_sketch_point.py": [
+          "sw_part.sketch_point"
+        ],
+        "test_sw_part_sketch_relations.py": [
+          "sw_connect.get_com_member",
+          "sw_part.add_sketch_relation_direct",
+          "sw_part.add_sketch_relation_to_entities",
+          "sw_part.add_sketch_relations_direct_batch",
+          "sw_part.delete_sketch_relation",
+          "sw_part.display_dimension_attached_entities",
+          "sw_part.rebind_sketch_dimension",
+          "sw_part.replace_sketch_relation_entities_batch",
+          "sw_part.replace_sketch_relation_entity",
+          "sw_part.set_sketch_relation_suppressed",
+          "sw_part.sketch_relation_summary",
+          "sw_part.sketch_relations"
+        ],
+        "test_sw_part_sketch_selection.py": [
+          "sw_part.end_sketch",
+          "sw_part.extrude_boss",
+          "sw_part.extrude_boss_midplane",
+          "sw_part.extrude_cut_midplane",
+          "sw_part.extrude_cut_through_all",
+          "sw_part.sketch",
+          "sw_part.start_sketch"
+        ],
+        "test_sw_part_split.py": [
+          "sw_connect.get_com_member",
+          "sw_part.preview_split_bodies",
+          "sw_part.split_bodies"
+        ],
+        "test_sw_part_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.planar_surface_from_sketch",
+          "sw_part.thicken_surface"
+        ],
+        "test_sw_part_sweep_guides.py": [
+          "sw_connect.get_com_member",
+          "sw_part.sweep_boss_with_guides",
+          "sw_part.sweep_cut_with_guides",
+          "sw_part.sweep_feature_advanced",
+          "sw_part.sweep_thin_feature"
+        ],
+        "test_sw_part_trim_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.trim_surface_standard"
+        ],
+        "test_sw_part_untrim_surface.py": [
+          "sw_connect.get_com_member",
+          "sw_part.untrim_surface"
+        ],
+        "test_sw_persistent_reference.py": [
+          "sw_entity_reference.PersistentEntityReference.to_bytes",
+          "sw_entity_reference.PersistentEntityReference.to_dict",
+          "sw_entity_reference.create_persistent_reference",
+          "sw_entity_reference.resolve_persistent_reference"
+        ],
+        "test_sw_review_geometry.py": [
+          "sw_connect.get_com_member",
+          "sw_review.collect_geometry_measurements",
+          "sw_review.group_coaxial_hole_segments",
+          "sw_review.inspect_bmp_preview",
+          "sw_review.validate_hole_positions"
+        ]
+      },
+      "result": "363 项，0 项失败。限定 tests 的离线套件，含错误路径。未连接 CAD。"
+    },
+    {
+      "scenario": "native_part_accuracy_live_smoke",
+      "date_utc": "2026-12-26",
+      "host": {
+        "revision": "33.0.0",
+        "year": 2025,
+        "major": 33,
+        "sp": "SP0"
+      },
+      "called": {
+        "native_part_accuracy_live_smoke.py": [
+          "sw_connect.create_empty_dispatch_variant",
+          "sw_connect.find_template",
+          "sw_connect.get_com_member",
+          "sw_connect.get_sw_version",
+          "sw_connect.mm",
+          "sw_connect.new_document",
+          "sw_connect.normalize_doc_type",
+          "sw_connect.open_document",
+          "sw_connect.save_document",
+          "sw_document_data.update_dimension_mm",
+          "sw_export.export_to_step",
+          "sw_native_parametric.NativeParametric.auto_define",
+          "sw_native_parametric.NativeParametric.begin",
+          "sw_native_parametric.NativeParametric.body_count",
+          "sw_native_parametric.NativeParametric.circle",
+          "sw_native_parametric.NativeParametric.corner_rectangle",
+          "sw_native_parametric.NativeParametric.dimension",
+          "sw_native_parametric.NativeParametric.finish",
+          "sw_native_parametric.NativeParametric.geometry",
+          "sw_native_parametric.NativeParametric.model_state",
+          "sw_native_parametric.NativeParametric.radial_dimension",
+          "sw_part.end_sketch",
+          "sw_part.extrude_boss",
+          "sw_part.feature_dependency_graph",
+          "sw_part.sketch_corner_rectangle",
+          "sw_part.sketch_line",
+          "sw_part.sketch_relation_summary",
+          "sw_part.sketch_relations",
+          "sw_part.start_sketch",
+          "sw_preflight.ensure_com_dependencies",
+          "sw_preflight.import_com_dependencies",
+          "sw_preflight.missing_com_dependencies",
+          "sw_skill_session.save_part"
+        ]
+      },
+      "result": "2025 SP0，带孔板宽、高、孔径、厚度逐项改动与复原，核对父引用、体积、孔径和重开结果。"
+    },
+    {
+      "scenario": "native_radial_dimension_live_smoke",
+      "date_utc": "2026-12-26",
+      "host": {
+        "revision": "33.0.0",
+        "year": 2025,
+        "major": 33,
+        "sp": "SP0"
+      },
+      "called": {
+        "native_radial_dimension_live_smoke.py": [
+          "run_action:auto_define",
+          "run_action:begin",
+          "run_action:circle",
+          "run_action:discard_session",
+          "run_action:extrude",
+          "run_action:finish",
+          "run_action:geometry",
+          "run_action:radial_dimension",
+          "sw_connect.create_empty_dispatch_variant",
+          "sw_connect.find_template",
+          "sw_connect.get_com_member",
+          "sw_connect.mm",
+          "sw_connect.new_document",
+          "sw_connect.normalize_doc_type",
+          "sw_document_data.update_dimension_mm",
+          "sw_entity_reference.PersistentEntityReference.to_bytes",
+          "sw_entity_reference.PersistentEntityReference.to_dict",
+          "sw_entity_reference.create_persistent_reference",
+          "sw_entity_reference.resolve_persistent_reference",
+          "sw_native_parametric.NativeParametric.arc",
+          "sw_native_parametric.NativeParametric.auto_define",
+          "sw_native_parametric.NativeParametric.begin",
+          "sw_native_parametric.NativeParametric.body_count",
+          "sw_native_parametric.NativeParametric.circle",
+          "sw_native_parametric.NativeParametric.extrude",
+          "sw_native_parametric.NativeParametric.finish",
+          "sw_native_parametric.NativeParametric.geometry",
+          "sw_native_parametric.NativeParametric.line",
+          "sw_native_parametric.NativeParametric.radial_dimension",
+          "sw_part.end_sketch",
+          "sw_part.extrude_boss",
+          "sw_part.start_sketch",
+          "sw_preflight.ensure_com_dependencies",
+          "sw_preflight.import_com_dependencies",
+          "sw_preflight.missing_com_dependencies",
+          "sw_skill_session.instance_identity",
+          "sw_skill_session.run_action",
+          "sw_skill_session.session_path",
+          "sw_skill_session.verify_sketch",
+          "sw_skill_session.write_state"
+        ]
+      },
+      "result": "2025 SP0，圆环直径与圆弧半径、重复标注拒绝、体积量测及偏好恢复。"
+    },
+    {
+      "scenario": "skill_session_live_smoke",
+      "date_utc": "2026-12-26",
+      "host": {
+        "revision": "33.0.0",
+        "year": 2025,
+        "major": 33,
+        "sp": "SP0"
+      },
+      "called": {
+        "skill_session_live_smoke.py": [
+          "run_action:auto_define",
+          "run_action:begin",
+          "run_action:circle",
+          "run_action:dimension",
+          "run_action:discard_session",
+          "run_action:document",
+          "run_action:extrude",
+          "run_action:finish",
+          "run_action:geometry",
+          "run_action:measure_geometry",
+          "run_action:model_state",
+          "run_action:new_part",
+          "run_action:offset_plane",
+          "run_action:radial_dimension",
+          "run_action:rectangle",
+          "run_action:save_part",
+          "run_action:sketch_plane",
+          "run_action:status",
+          "sw_connect.create_empty_dispatch_variant",
+          "sw_connect.find_template",
+          "sw_connect.get_com_member",
+          "sw_connect.new_document",
+          "sw_connect.normalize_doc_type",
+          "sw_connect.save_document",
+          "sw_entity_reference.PersistentEntityReference.to_bytes",
+          "sw_entity_reference.PersistentEntityReference.to_dict",
+          "sw_entity_reference.create_persistent_reference",
+          "sw_entity_reference.resolve_persistent_reference",
+          "sw_native_parametric.NativeParametric.auto_define",
+          "sw_native_parametric.NativeParametric.begin",
+          "sw_native_parametric.NativeParametric.body_count",
+          "sw_native_parametric.NativeParametric.circle",
+          "sw_native_parametric.NativeParametric.dimension",
+          "sw_native_parametric.NativeParametric.extrude",
+          "sw_native_parametric.NativeParametric.finish",
+          "sw_native_parametric.NativeParametric.geometry",
+          "sw_native_parametric.NativeParametric.model_state",
+          "sw_native_parametric.NativeParametric.offset_plane",
+          "sw_native_parametric.NativeParametric.radial_dimension",
+          "sw_native_parametric.NativeParametric.rectangle",
+          "sw_native_parametric.NativeParametric.sketch_plane",
+          "sw_native_parametric.NativeParametric.status",
+          "sw_part.end_sketch",
+          "sw_part.extrude_boss",
+          "sw_part.extrude_cut",
+          "sw_part.extrude_cut_through_all",
+          "sw_part.offset_plane",
+          "sw_part.start_sketch",
+          "sw_preflight.ensure_com_dependencies",
+          "sw_preflight.import_com_dependencies",
+          "sw_preflight.missing_com_dependencies",
+          "sw_review.activate_model_for_preview",
+          "sw_review.collect_geometry_measurements",
+          "sw_review.group_coaxial_hole_segments",
+          "sw_skill_session.instance_identity",
+          "sw_skill_session.run_action",
+          "sw_skill_session.save_part",
+          "sw_skill_session.session_path",
+          "sw_skill_session.verify_sketch",
+          "sw_skill_session.write_state"
+        ]
+      },
+      "result": "2025 SP0，跨 Python 进程复用草图，拒绝错误文档，切孔、量测、保存。"
+    },
+    {
+      "scenario": "native_bracket_persistence_live_smoke",
+      "date_utc": "2026-12-26",
+      "host": {
+        "revision": "33.0.0",
+        "year": 2025,
+        "major": 33,
+        "sp": "SP0"
+      },
+      "called": {
+        "native_bracket_persistence_live_smoke.py": [
+          "sw_connect.create_empty_dispatch_variant",
+          "sw_connect.find_template",
+          "sw_connect.get_com_member",
+          "sw_connect.get_sw_version",
+          "sw_connect.mm",
+          "sw_connect.new_document",
+          "sw_connect.normalize_doc_type",
+          "sw_connect.open_document",
+          "sw_connect.save_document",
+          "sw_document_data.read_custom_property",
+          "sw_entity_reference.PersistentEntityReference.to_bytes",
+          "sw_entity_reference.PersistentEntityReference.to_dict",
+          "sw_entity_reference.create_persistent_reference",
+          "sw_entity_reference.resolve_persistent_reference",
+          "sw_part.add_sketch_relation_direct",
+          "sw_part.end_sketch",
+          "sw_part.extrude_boss",
+          "sw_part.extrude_boss_midplane",
+          "sw_part.extrude_cut",
+          "sw_part.offset_plane",
+          "sw_part.reference_plane_geometry",
+          "sw_part.sketch_arc",
+          "sw_part.sketch_circle",
+          "sw_part.sketch_line",
+          "sw_part.sketch_relation_summary",
+          "sw_part.start_sketch",
+          "sw_part_progress.run_build",
+          "sw_preflight.ensure_com_dependencies",
+          "sw_preflight.import_com_dependencies",
+          "sw_preflight.missing_com_dependencies",
+          "sw_review.build_review_report",
+          "sw_review.clear_selection_for_preview",
+          "sw_review.collect_geometry_measurements",
+          "sw_review.collect_model_summary",
+          "sw_review.evaluate_review_report",
+          "sw_review.group_coaxial_hole_segments",
+          "sw_review.inspect_bmp_preview",
+          "sw_review.run_review",
+          "sw_review.save_preview",
+          "sw_review.save_review_previews",
+          "sw_review.set_standard_view",
+          "sw_review.write_markdown_summary",
+          "sw_review.write_review_report",
+          "sw_review.zoom_to_fit",
+          "sw_skill_session.instance_identity",
+          "sw_skill_session.save_part",
+          "sw_skill_session.write_state"
+        ]
+      },
+      "result": "2025 SP0，首次拉伸失败、误选文档、异常退出、保存失败、SIGINT 后重连，同件 18 步及最终重开。采集父进程与最后成功子进程。"
+    }
+  ]
+}
