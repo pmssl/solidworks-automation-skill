@@ -22,3 +22,9 @@ description: 创建、修改和验证 SolidWorks 原生参数化零件，保留�
 9. 每轮完善后更新[原生零件能力待办](references/native-capability-catalog.md#9-原生零件能力待办)，并在交付报告中写明本轮完成项数、剩余项数及新增待办。
 
 原生脚本入口见[能力目录](references/native-capability-catalog.md)。[能力清单](capabilities.yaml)记录分组状态。核对具体入口时查[逐 API 验证清单](references/api-verification.md)，实机调用记录只覆盖对应试件。使用新的 COM 接口前阅读[API 查证流程](references/api-lookup.md)。
+
+## API 资料按模块读取
+
+公开入口较多时，先用 [C 组 API 检索架构](references/api-routing.md) 的 `scripts/api_router.py` 返回模块卡片和任务推荐。只读取任务相关的少数模块，再用完整限定名核对签名。源码和完整 API 清单只在参数语义仍不明确时按需读取。模块路由只做本地 AST 检索，不连接 SolidWorks，也不改变能力验证状态。
+
+建议顺序是模块卡片、任务推荐、模块或关键词查询、精确符号、必要时源码。不要默认把 `scripts/sw_part.py`、`scripts/sw_native_parametric.py` 或完整 API 验证清单一次性注入模型上下文。

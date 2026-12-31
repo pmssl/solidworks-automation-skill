@@ -34,6 +34,8 @@ python -c "from scripts.sw_skill_session import run_action; print(run_action('do
 | 核对孔径、孔轴和沉孔分段 | [`collect_geometry_measurements(model)`](scripts/sw_review.py) |
 | 查看已验证和试点能力 | [能力清单](capabilities.yaml) |
 
+接口较多时，可以先使用 [C 组 API 检索架构](references/api-routing.md) 按模块选择资料，避免默认读取全部参数化入口。
+
 原生零件保存为 `.SLDPRT` 并保留特征树。交付前检查重建状态、实体数量和关键几何。
 
 ### 批量建模与断点续建

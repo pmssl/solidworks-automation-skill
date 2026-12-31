@@ -1,8 +1,8 @@
 # 逐 API 验证清单
 
-共 373 项，含 305 个顶层函数、39 个公开方法及属性（其中 NativeParametric 25 个）、29 个 run_action 路由。
+共 380 项，含 312 个顶层函数、39 个公开方法及属性（其中 NativeParametric 25 个）、29 个 run_action 路由。
 
-本批运行记录中，实机调用 92 项，仅离线调用 191 项，无调用记录 90 项。
+本批运行记录中，实机调用 92 项，仅离线调用 191 项，无调用记录 97 项。
 
 统计 scripts 直接定义的公开函数和公开类的非下划线方法，含命令入口，不重复计算导入名或自动生成方法。状态仅表示在通过的场景里进入过该函数，包括辅助函数与预期拒绝分支。路由只记返回字典的调用。未采集的历史测试和其他宿主均不推定通过。线索列为静态同名候选，最多展示一项，可能同名误匹配。
 
@@ -21,6 +21,13 @@
 | 入口 | 模式 | 证据状态 | 宿主与 SP | 离线调用 | 实机调用 | 待核脚本线索 | 约束与范围 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [api_inventory.main](../scripts/api_inventory.py#L207) | 本地 | 无调用记录 | 未记录 | — | — | — | 环境或清单检查不证明 COM 能力 |
+| [api_router.get_module](../scripts/api_router.py#L245) | 文档或脚本 | 无调用记录 | 未记录 | — | — | — | 核对实例、文档归属与写入范围。Return one module card and, on request, a bounded symbol list. |
+| [api_router.get_symbol](../scripts/api_router.py#L278) | 文档或脚本 | 无调用记录 | 未记录 | — | — | — | 核对实例、文档归属与写入范围。Return one exact symbol, with source included only when explicitly as… |
+| [api_router.list_modules](../scripts/api_router.py#L197) | 文档或脚本 | 无调用记录 | 未记录 | — | — | — | 核对实例、文档归属与写入范围。Return compact module cards without symbols or source code. |
+| [api_router.main](../scripts/api_router.py#L360) | 文档或脚本 | 无调用记录 | 未记录 | — | — | — | 核对实例、文档归属与写入范围 |
+| [api_router.recommend_modules](../scripts/api_router.py#L213) | 文档或脚本 | 无调用记录 | 未记录 | — | — | — | 核对实例、文档归属与写入范围。Recommend a small set of modules using only the task description. |
+| [api_router.route_query](../scripts/api_router.py#L343) | 文档或脚本 | 无调用记录 | 未记录 | — | — | — | 核对实例、文档归属与写入范围。Dispatch the retrieval API used by a CLI or connector wrapper. |
+| [api_router.search_symbols](../scripts/api_router.py#L291) | 文档或脚本 | 无调用记录 | 未记录 | — | — | — | 核对实例、文档归属与写入范围。Search symbol names and short docstrings, returning bounded summaries. |
 | [cad_installation.discover_all](../scripts/cad_installation.py#L329) | 本地 | 无调用记录 | 未记录 | — | — | — | 环境或清单检查不证明 COM 能力 |
 | [cad_installation.discover_installation](../scripts/cad_installation.py#L308) | 本地 | 无调用记录 | 未记录 | — | — | — | 环境或清单检查不证明 COM 能力。返回最新安装，保持旧调用方的单结果接口兼容。 |
 | [cad_installation.discover_installations](../scripts/cad_installation.py#L231) | 本地 | 无调用记录 | 未记录 | — | — | — | 环境或清单检查不证明 COM 能力。发现产品的全部安装，并按版本从新到旧排序。 |
